@@ -83,6 +83,8 @@ func (e *ExampleValueOrExternalValueRequired) Code() string {
 func (e *ExampleViolatesSchema) Code() string                { return "example-violates-schema" }
 func (e *ExternalDocsURLRequired) Code() string              { return "external-docs-url-required" }
 func (e *ExtraSiblingFieldsError) Code() string              { return "extra-sibling-fields" }
+func (e *HeaderAllowEmptyValueForbidden) Code() string       { return "allow-empty-value-forbidden" }
+func (e *HeaderAllowReservedForbidden) Code() string         { return "allow-reserved-forbidden" }
 func (e *HeaderContentSchemaExactlyOne) Code() string        { return "content-or-schema-exactly-one" }
 func (e *HeaderContentSingleEntry) Code() string             { return "header-content-single-entry" }
 func (e *HeaderInForbidden) Code() string                    { return "in-forbidden" }
@@ -200,6 +202,8 @@ var validationErrorCodes = []string{
 	"additional-operations-fixed-method-case",
 	"additional-operations-invalid-method",
 	"additional-properties-both-forms-exclusive",
+	"allow-empty-value-forbidden",
+	"allow-reserved-forbidden",
 	"anchor-field-for-3-1-plus",
 	"authorization-url-forbidden",
 	"bearer-format-forbidden",
