@@ -1028,6 +1028,18 @@ func (e *HeaderInForbidden) As(target any) bool {
 	return asValidationError(target, &e.ValidationError)
 }
 
+type HeaderAllowEmptyValueForbidden struct{ ValidationError }
+
+func (e *HeaderAllowEmptyValueForbidden) As(target any) bool {
+	return asValidationError(target, &e.ValidationError)
+}
+
+type HeaderAllowReservedForbidden struct{ ValidationError }
+
+func (e *HeaderAllowReservedForbidden) As(target any) bool {
+	return asValidationError(target, &e.ValidationError)
+}
+
 type OAuthFlowAuthorizationURLForbidden struct{ ValidationError }
 
 func (e *OAuthFlowAuthorizationURLForbidden) As(target any) bool {
@@ -1508,6 +1520,18 @@ func newHeaderInForbidden(origin *Origin) error {
 	const msg = "header 'in' MUST NOT be specified, it is implicitly in header"
 	return newForbiddenField("in",
 		&HeaderInForbidden{ValidationError{Message: msg}}, origin)
+}
+
+func newHeaderAllowEmptyValueForbidden(origin *Origin) error {
+	const msg = "header 'allowEmptyValue' MUST NOT be used, it only applies to query parameters"
+	return newForbiddenField("allowEmptyValue",
+		&HeaderAllowEmptyValueForbidden{ValidationError{Message: msg}}, origin)
+}
+
+func newHeaderAllowReservedForbidden(origin *Origin) error {
+	const msg = "header 'allowReserved' MUST NOT be used, it only applies to query parameters"
+	return newForbiddenField("allowReserved",
+		&HeaderAllowReservedForbidden{ValidationError{Message: msg}}, origin)
 }
 
 func newOAuthFlowAuthorizationURLForbidden(origin *Origin) error {
