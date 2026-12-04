@@ -50,6 +50,17 @@ var singleVariableMatcher = regexp.MustCompile(`^\{([^{}]+)\}$`)
 // Assumes spec is .Validate()d
 // Note that a variable for the port number MUST have a default value and only this value will match as the port (see issue #367).
 func NewRouter(doc *openapi3.T) (routers.Router, error) {
+	return newRouter(doc, doc.Paths.InMatchingOrder())
+}
+
+// NewRouterWithLiteralPrefixPriority is like NewRouter, but resolves competing
+// path templates using openapi3.Paths.InMatchingOrderByLiteralPrefix. Use it
+// when a catch-all would otherwise shadow a route with a longer literal prefix.
+func NewRouterWithLiteralPrefixPriority(doc *openapi3.T) (routers.Router, error) {
+	return newRouter(doc, doc.Paths.InMatchingOrderByLiteralPrefix())
+}
+
+func newRouter(doc *openapi3.T, paths []string) (routers.Router, error) {
 	servers, err := makeServers(doc.Servers)
 	if err != nil {
 		return nil, err
@@ -57,7 +68,7 @@ func NewRouter(doc *openapi3.T) (routers.Router, error) {
 
 	muxRouter := mux.NewRouter().UseEncodedPath()
 	r := &Router{}
-	for _, path := range doc.Paths.InMatchingOrder() {
+	for _, path := range paths {
 		pathItem := doc.Paths.Value(path)
 		pathServers := servers
 		if len(pathItem.Servers) > 0 {

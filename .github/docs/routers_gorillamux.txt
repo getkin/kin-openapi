@@ -14,6 +14,12 @@ func NewRouter(doc *openapi3.T) (routers.Router, error)
     that a variable for the port number MUST have a default value and only this
     value will match as the port (see issue #367).
 
+func NewRouterWithLiteralPrefixPriority(doc *openapi3.T) (routers.Router, error)
+    NewRouterWithLiteralPrefixPriority is like NewRouter, but resolves competing
+    path templates using openapi3.Paths.InMatchingOrderByLiteralPrefix.
+    Use it when a catch-all would otherwise shadow a route with a longer literal
+    prefix.
+
 
 TYPES
 

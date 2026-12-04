@@ -588,3 +588,35 @@ func TestNewRouterRejectsCapturingGroupInPathVariable(t *testing.T) {
 	_, err := NewRouter(doc)
 	require.ErrorContains(t, err, "gorillamux: route /{x:(a)} contains capture groups in its regexp. Only non-capturing groups are accepted: e.g. (?:pattern) instead of (pattern)")
 }
+
+func TestLiteralPrefixPriority(t *testing.T) {
+	t.Parallel()
+	const (
+		catchAll = "/v1/api/{longCatchAllName:.*}"
+		item     = "/v1/api/whatever/{id}"
+		exact    = "/v1/api/whatever/current"
+	)
+	paths := openapi3.NewPaths()
+	for _, path := range []string{catchAll, item, exact} {
+		paths.Set(path, &openapi3.PathItem{Get: &openapi3.Operation{}})
+	}
+	doc := &openapi3.T{Paths: paths}
+	literalRouter, err := NewRouterWithLiteralPrefixPriority(doc)
+	require.NoError(t, err)
+	defaultRouter, err := NewRouter(doc)
+	require.NoError(t, err)
+	for _, tc := range []struct{ url, wantPreferred, wantDefault string }{
+		{"/v1/api/whatever/42", item, catchAll},
+		{exact, exact, exact},
+		{"/v1/api/other/42", catchAll, catchAll},
+	} {
+		req, err := http.NewRequest(http.MethodGet, tc.url, nil)
+		require.NoError(t, err)
+		route, _, err := literalRouter.FindRoute(req)
+		require.NoError(t, err)
+		require.Equal(t, tc.wantPreferred, route.Path, tc.url)
+		route, _, err = defaultRouter.FindRoute(req)
+		require.NoError(t, err)
+		require.Equal(t, tc.wantDefault, route.Path, tc.url)
+	}
+}
