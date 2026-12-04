@@ -34,7 +34,11 @@ func (servers Servers) BasePath() (string, error) {
 }
 
 func (servers Servers) MatchURL(parsedURL *url.URL) (*Server, []string, string) {
-	rawURL := parsedURL.String()
+	// Match the decoded path, as routers do without servers: an encoded
+	// separator must not keep two segments together.
+	u := *parsedURL
+	u.RawPath = ""
+	rawURL := u.String()
 	// Neither the query nor the fragment is part of the path to match.
 	if i := strings.IndexAny(rawURL, "?#"); i >= 0 {
 		rawURL = rawURL[:i]

@@ -1,0 +1,32 @@
+openapi: 3.0.3
+info:
+  title: encoded path route identity fixture behind a server URL
+  version: 1.0.0
+servers:
+  - url: /api
+security:
+  - ApiKeyAuth: []
+paths:
+  /files/{name}:
+    get:
+      security: []
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: public route
+  /files/secret/data:
+    get:
+      responses:
+        "202":
+          description: protected route
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
