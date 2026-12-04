@@ -1,6 +1,7 @@
 package openapi3
 
 import (
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -289,6 +290,27 @@ func TestServersBasePath(t *testing.T) {
 			got, err := testcase.servers.BasePath()
 			require.NoError(t, err)
 			require.Exactly(t, testcase.expected, got)
+		})
+	}
+}
+
+func TestServersMatchURLDecodesEncodedPath(t *testing.T) {
+	t.Parallel()
+
+	servers := Servers{{URL: "/api"}}
+	for input, remaining := range map[string]string{
+		"/api/files/secret/data":   "/files/secret/data",
+		"/api/files/secret%2Fdata": "/files/secret/data",
+		"/api/files/secret%2fdata": "/files/secret/data",
+		"/ap%69/files/readme":      "/files/readme",
+		"/api/files/a%20b":         "/files/a%20b",
+	} {
+		t.Run(input, func(t *testing.T) {
+			parsed, err := url.Parse(input)
+			require.NoError(t, err)
+			server, _, got := servers.MatchURL(parsed)
+			require.NotNil(t, server)
+			require.Equal(t, remaining, got)
 		})
 	}
 }
