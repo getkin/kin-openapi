@@ -331,6 +331,7 @@ for _, path := range doc.Paths.InMatchingOrder() {
 
 ### v0.154.0
 * With `openapi3.EnableSchemaFormatValidation()`, `(*openapi3.Schema).Validate(..)` now also rejects an unknown `format` on a schema without `type`, as it does for `type: string`, `number` and `integer`. A format known for any of these types is still accepted.
+* `openapi3filter.ValidateResponse` now compares a response header's name canonically before dropping the `Content-Type` definition the Response Object says "SHALL be ignored", so a definition written as `content-type` or `CONTENT-TYPE` is ignored too. Such a definition used to be decoded and validated: a response was rejected when it was `required` and the response carried no `Content-Type`, and when the real `Content-Type` did not match the schema of the definition.
 
 ### v0.153.0
 * `openapi3filter` now parses `number` values of parameters and `application/x-www-form-urlencoded`/`multipart/form-data` bodies as decimal numbers only, so Go float literals such as `0x1p4`, `1_000`, `Inf`, `-infinity` or `NaN` are now rejected as invalid numbers.
