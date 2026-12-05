@@ -232,6 +232,11 @@ func NewIPValidator(isIPv4 bool) FormatValidator[string] {
 		if !isIPv4 && !addr.Is6() {
 			return newSchemaError(nil, ip).withReason("Not an IPv6 address (it's IPv4)")
 		}
+		// netip.ParseAddr accepts a scoped address such as "fe80::1%eth0", but a zone
+		// is not part of the address syntax of RFC 4291, section 2.2.
+		if addr.Zone() != "" {
+			return newSchemaError(nil, ip).withReason("Not an IPv6 address (it has a zone)")
+		}
 		return nil
 	}}
 }
