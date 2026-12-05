@@ -331,6 +331,7 @@ for _, path := range doc.Paths.InMatchingOrder() {
 
 ### v0.154.0
 * With `openapi3.EnableSchemaFormatValidation()`, `(*openapi3.Schema).Validate(..)` now also rejects an unknown `format` on a schema without `type`, as it does for `type: string`, `number` and `integer`. A format known for any of these types is still accepted.
+* The `ipv6` string format enabled by `openapi3.DefineIPv6Format()` (and `openapi3.NewIPValidator(false)`) now rejects an address with a zone, such as `fe80::1%eth0`, as the zone is not part of an IPv6 address.
 
 ### v0.153.0
 * `openapi3filter` now parses `number` values of parameters and `application/x-www-form-urlencoded`/`multipart/form-data` bodies as decimal numbers only, so Go float literals such as `0x1p4`, `1_000`, `Inf`, `-infinity` or `NaN` are now rejected as invalid numbers.
