@@ -82,7 +82,10 @@ func ValidateResponse(ctx context.Context, input *ResponseValidationInput) error
 
 	headers := make([]string, 0, len(response.Headers))
 	for k := range response.Headers {
-		if k != headerCT {
+		// The Response Object says header names are case insensitive and that
+		// a header defined with the name "Content-Type" is ignored, so compare
+		// canonically as the header decoder does.
+		if http.CanonicalHeaderKey(k) != headerCT {
 			headers = append(headers, k)
 		}
 	}
