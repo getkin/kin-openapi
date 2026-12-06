@@ -2518,6 +2518,12 @@ func (paths *Paths) InMatchingOrder() []string
     When matching URLs, concrete (non-templated) paths would be matched before
     their templated counterparts.
 
+func (paths *Paths) InMatchingOrderByLiteralPrefix() []string
+    InMatchingOrderByLiteralPrefix puts concrete paths first, then orders
+    templated paths by the length of the literal prefix before their first
+    variable. Paths with the same prefix length retain their InMatchingOrder
+    order. This lets /files/archive/{id} take precedence over /files/{rest:.*}.
+
 func (paths Paths) JSONLookup(token string) (any, error)
     JSONLookup implements
     https://github.com/go-openapi/jsonpointer#JSONPointable
