@@ -23,7 +23,9 @@ func failedToResolveRefFragmentPart(value, what string) error {
 	return fmt.Errorf("failed to resolve %q in fragment in URI: %q", what, value)
 }
 
-// Loader helps deserialize an OpenAPIv3 document
+// Loader helps deserialize an OpenAPIv3 document.
+// A Loader is unsafe for concurrent use. When request handlers load documents
+// concurrently, call [NewLoader] in each handler.
 type Loader struct {
 	// IsExternalRefsAllowed enables visiting other files. Enforced only when
 	// ReadFromURIFunc is nil; a custom ReadFromURIFunc bypasses this flag and
