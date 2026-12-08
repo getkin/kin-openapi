@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -52,7 +52,7 @@ func Example() {
 			for k := range issues {
 				names = append(names, k)
 			}
-			sort.Strings(names)
+			slices.Sort(names)
 			for _, k := range names {
 				msgs := issues[k]
 				fmt.Println("===== Start New Error =====")

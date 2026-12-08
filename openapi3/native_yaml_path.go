@@ -15,8 +15,8 @@ import (
 // An error whose position no node starts at, or which is about the document
 // itself, keeps the message it came with.
 func nameFields(err error, root *yaml.Node) error {
-	var loadErrs *yaml.LoadErrors
-	if !errors.As(err, &loadErrs) {
+	loadErrs, ok := errors.AsType[*yaml.LoadErrors](err)
+	if !ok {
 		return err
 	}
 

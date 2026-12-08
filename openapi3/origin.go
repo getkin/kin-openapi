@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -491,7 +490,7 @@ func recordScalarMapKeys(container, child reflect.Value, keyNode, valNode *yaml.
 	if len(locs) == 0 {
 		return
 	}
-	sort.Slice(locs, func(i, j int) bool { return locs[i].Name < locs[j].Name })
+	slices.SortFunc(locs, func(a, b Location) int { return strings.Compare(a.Name, b.Name) })
 	o := f.Interface().(*Origin)
 	if o.Sequences == nil {
 		o.Sequences = make(map[string][]Location)

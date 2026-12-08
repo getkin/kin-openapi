@@ -2,7 +2,7 @@ package legacy_test
 
 import (
 	"net/http"
-	"sort"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -115,7 +115,7 @@ func TestRouter(t *testing.T) {
 			for name := range params {
 				names = append(names, name)
 			}
-			sort.Strings(names)
+			slices.Sort(names)
 			for _, name := range names {
 				expected := params[name]
 				actual, exists := pathParams[name]
