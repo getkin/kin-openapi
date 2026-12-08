@@ -150,8 +150,8 @@ func forEachRef(v any, fn func(refSite)) {
 				}
 				fn(site)
 			}
-			for i := range v.NumField() {
-				walk(v.Field(i))
+			for _, field := range v.Fields() {
+				walk(field)
 			}
 		case reflect.Slice, reflect.Array:
 			for i := range v.Len() {

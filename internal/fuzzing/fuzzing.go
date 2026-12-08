@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -109,10 +110,8 @@ func LosesInYAML(v any) bool {
 			}
 		}
 	case []any:
-		for _, e := range v {
-			if LosesInYAML(e) {
-				return true
-			}
+		if slices.ContainsFunc(v, LosesInYAML) {
+			return true
 		}
 	}
 	return false

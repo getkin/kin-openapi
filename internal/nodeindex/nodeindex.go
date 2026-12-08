@@ -120,7 +120,7 @@ func (ix *Index) clamp(n *yaml.Node, line int) {
 func splitLines(data []byte) [][]byte {
 	var lines [][]byte
 	start := 0
-	for i := 0; i < len(data); i++ {
+	for i := range data {
 		switch data[i] {
 		case '\n':
 		case '\r':

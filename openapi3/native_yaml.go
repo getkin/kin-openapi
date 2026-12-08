@@ -311,8 +311,7 @@ func normalizeAnyFields(out any) error {
 	if v.Kind() != reflect.Struct {
 		return nil
 	}
-	for i := range v.NumField() {
-		f := v.Field(i)
+	for _, f := range v.Fields() {
 		if !f.CanSet() {
 			continue
 		}
@@ -380,8 +379,7 @@ func targetTypeError[T, S any](err error) error {
 	// Rename in place and hand back the error the decoder gave us. Returning a
 	// different type instead makes the decoder treat this as an error of its
 	// own and prefix it with the position again, once per nesting level.
-	var loadErrs *yaml.LoadErrors
-	if errors.As(err, &loadErrs) {
+	if loadErrs, ok := errors.AsType[*yaml.LoadErrors](err); ok {
 		for _, e := range loadErrs.Errors {
 			e.Message = strings.ReplaceAll(e.Message, shadow, target)
 		}

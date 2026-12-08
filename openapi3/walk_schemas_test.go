@@ -228,8 +228,7 @@ func TestWalkSubtree_VisitsEverySubschemaField(t *testing.T) {
 	t.Parallel()
 
 	schemaType := reflect.TypeFor[openapi3.Schema]()
-	for i := range schemaType.NumField() {
-		field := schemaType.Field(i)
+	for field := range schemaType.Fields() {
 		if !field.IsExported() {
 			continue
 		}
