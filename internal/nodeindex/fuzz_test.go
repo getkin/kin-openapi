@@ -76,7 +76,7 @@ func FuzzNew(f *testing.F) {
 // lone carriage return as ordinary text and comes up short.
 func countLines(data []byte) int {
 	lines := 1
-	for i := 0; i < len(data); i++ {
+	for i := range data {
 		switch data[i] {
 		case '\n':
 			lines++

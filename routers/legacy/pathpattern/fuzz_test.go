@@ -24,7 +24,7 @@ func FuzzPathPattern(f *testing.F) {
 		}
 		opts := &pathpattern.Options{SupportWildcard: true, SupportRegExp: regexp}
 		root := &pathpattern.Node{}
-		for _, pattern := range strings.Split(patterns, "\n") {
+		for pattern := range strings.SplitSeq(patterns, "\n") {
 			_ = root.Add(pattern, pattern, opts)
 		}
 		_ = root.String()

@@ -121,8 +121,7 @@ func TestValidate_MultiError_On_AggregatesAcrossSections(t *testing.T) {
 	// Confirm both sections are represented in the chain.
 	var foundComponents, foundPaths bool
 	for _, e := range me {
-		var sec *openapi3.SectionValidationError
-		if errors.As(e, &sec) {
+		if sec, ok := errors.AsType[*openapi3.SectionValidationError](e); ok {
 			switch sec.Section {
 			case "components":
 				foundComponents = true

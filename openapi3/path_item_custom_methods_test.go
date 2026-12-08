@@ -303,8 +303,7 @@ paths:
 	var additional *AdditionalOperationsFieldFor32Plus
 	var mismatches int
 	for _, e := range multi {
-		var fvm *FieldVersionMismatchError
-		if errors.As(e, &fvm) {
+		if _, ok := errors.AsType[*FieldVersionMismatchError](e); ok {
 			mismatches++
 		}
 		if q := new(QueryFieldFor32Plus); errors.As(e, &q) {
