@@ -116,7 +116,7 @@ func (operation *Operation) UnmarshalJSON(data []byte) error {
 		return unmarshalError(err)
 	}
 
-	if err := unmarshalJSON(data, &x.Extensions); err != nil {
+	if err := unmarshalExtensions(data, &x.Extensions); err != nil {
 
 		return unmarshalError(err)
 

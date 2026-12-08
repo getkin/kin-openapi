@@ -101,7 +101,7 @@ func (ss *SecurityScheme) UnmarshalJSON(data []byte) error {
 	if err := unmarshalJSON(data, &x); err != nil {
 		return unmarshalError(err)
 	}
-	if err := unmarshalJSON(data, &x.Extensions); err != nil {
+	if err := unmarshalExtensions(data, &x.Extensions); err != nil {
 		return unmarshalError(err)
 	}
 	delete(x.Extensions, "type")
@@ -292,7 +292,7 @@ func (flows *OAuthFlows) UnmarshalJSON(data []byte) error {
 	if err := unmarshalJSON(data, &x); err != nil {
 		return unmarshalError(err)
 	}
-	if err := unmarshalJSON(data, &x.Extensions); err != nil {
+	if err := unmarshalExtensions(data, &x.Extensions); err != nil {
 		return unmarshalError(err)
 	}
 	delete(x.Extensions, "implicit")
@@ -388,7 +388,7 @@ func (flow *OAuthFlow) UnmarshalJSON(data []byte) error {
 	if err := unmarshalJSON(data, &x); err != nil {
 		return unmarshalError(err)
 	}
-	if err := unmarshalJSON(data, &x.Extensions); err != nil {
+	if err := unmarshalExtensions(data, &x.Extensions); err != nil {
 		return unmarshalError(err)
 	}
 
