@@ -15,7 +15,7 @@ import (
 
 // unmarshalRefYAML fills the reference half of a wrapper and reports whether
 // the node was a reference. When false the caller decodes the value.
-func unmarshalRefYAML(node *yaml.Node, ref *string, summary, description **string, extensions *map[string]any, extra *[]string, siblingExtras *map[string]any) bool {
+func unmarshalRefYAML(node *yaml.Node, ref *string, summary, description **string, extensions *map[string]any, extra *[]string, siblingExtras *map[string]any) (bool, error) {
 	refNode := mappingValue(node, "$ref")
 	if refNode != nil && refNode.Kind == yaml.AliasNode && refNode.Alias != nil {
 		refNode = refNode.Alias
@@ -24,7 +24,7 @@ func unmarshalRefYAML(node *yaml.Node, ref *string, summary, description **strin
 	// so the object decodes as an ordinary value, which is what the json path
 	// does with a $ref that will not decode into a string.
 	if refNode == nil || refNode.Kind != yaml.ScalarNode || refNode.Tag != strTag || refNode.Value == "" {
-		return false
+		return false, nil
 	}
 	*ref = refNode.Value
 
@@ -57,7 +57,7 @@ func unmarshalRefYAML(node *yaml.Node, ref *string, summary, description **strin
 	// schema apply alongside the resolved reference.
 	siblings, names, err := collectExtensions(node, known)
 	if err != nil {
-		return true
+		return true, err
 	}
 	*extra = names
 	for k, v := range siblings {
@@ -73,5 +73,5 @@ func unmarshalRefYAML(node *yaml.Node, ref *string, summary, description **strin
 		}
 		(*extensions)[k] = v
 	}
-	return true
+	return true, nil
 }
