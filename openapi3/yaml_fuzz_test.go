@@ -153,7 +153,7 @@ components:
 // the way unmarshal does before falling back to JSON.
 func decodeYAML(data []byte, v any) error {
 	var root yaml.Node
-	if err := yaml.Unmarshal(data, &root); err != nil {
+	if err := parseYAML(data, &root); err != nil {
 		return err
 	}
 	if err := prepareScalars(&root); err != nil {

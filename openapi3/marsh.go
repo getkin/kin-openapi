@@ -2,6 +2,7 @@ package openapi3
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -82,12 +83,22 @@ func unmarshalErrors(jsonErr, yamlErr error) error {
 	return fmt.Errorf("failed to unmarshal data: json error: %w, yaml error: %w", jsonErr, yamlErr)
 }
 
+// parseYAML parses data into root. Documents are UTF-8: the YAML parser would
+// read one starting with a UTF-16 byte order mark as UTF-16, which neither
+// the JSON path nor the line numbers of origins account for.
+func parseYAML(data []byte, root *yaml.Node) error {
+	if bytes.HasPrefix(data, []byte{0xff, 0xfe}) || bytes.HasPrefix(data, []byte{0xfe, 0xff}) {
+		return errors.New("only UTF-8 documents are supported, not UTF-16")
+	}
+	return yaml.Unmarshal(data, root)
+}
+
 // unmarshalYAML decodes data into v in one parse, straight into the types via
 // UnmarshalYAML, with origins read off the nodes. A JSON document gets origins
 // too, since JSON parses as YAML.
 func unmarshalYAML(data []byte, v any, includeOrigin bool, file string) (*originTree, error) {
 	var root yaml.Node
-	if err := yaml.Unmarshal(data, &root); err != nil {
+	if err := parseYAML(data, &root); err != nil {
 		return nil, err
 	}
 	if err := prepareScalars(&root); err != nil {
