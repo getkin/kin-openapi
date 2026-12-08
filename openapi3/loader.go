@@ -1842,10 +1842,15 @@ func (component *SchemaRef) applyRefSiblings(isOpenAPI31OrLater bool) {
 		schemaCopy.Extensions = extensions
 	}
 	if component.sibling != nil && len(assertions) != 0 {
-		// The siblings sit in the same object as the $ref, so they share its origin.
-		conjunct := Schema{Origin: component.Origin}
+		var conjunct Schema
 		applySiblingSchemaFields(&conjunct, component.sibling, assertions)
-		if !conjunct.IsEmpty() {
+		// Only a conjunct the siblings set nothing on, as when they are all
+		// unknown keywords, is left out. One that merely constrains nothing,
+		// such as a property whose schema has no keyword known, still holds
+		// schemas, and their $refs, to validate and to write out.
+		if !reflect.ValueOf(conjunct).IsZero() {
+			// The siblings sit in the same object as the $ref, so they share its origin.
+			conjunct.Origin = component.Origin
 			allOf := make(SchemaRefs, 0, len(schemaCopy.AllOf)+1)
 			allOf = append(allOf, schemaCopy.AllOf...)
 			schemaCopy.AllOf = append(allOf, &SchemaRef{Value: &conjunct})

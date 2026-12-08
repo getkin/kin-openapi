@@ -379,8 +379,7 @@ func (doc *T) derefSchemaRef(s *SchemaRef, refNameResolver RefNameResolver, pare
 	// applied. Each schema in it is either the target's, which lives where the
 	// $ref points, or the siblings', which live next to the $ref, in the
 	// document of its parent. The siblings are what gets written out next to
-	// the $ref, even those Value left out, such as a conjunct that constrains
-	// nothing.
+	// the $ref.
 	doc.derefSchema(s.target, refNameResolver, isExternal || parentIsExternal)
 	doc.derefSchema(s.sibling, refNameResolver, parentIsExternal)
 	return
