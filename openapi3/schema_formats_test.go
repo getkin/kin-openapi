@@ -68,6 +68,23 @@ func TestIssue430(t *testing.T) {
 	}
 }
 
+func TestIPv6FormatWithZone(t *testing.T) {
+	KeepGlobalFormats(t)
+
+	DefineIPv6Format()
+	schema := NewStringSchema().WithFormat("ipv6")
+
+	require.NoError(t, schema.VisitJSON("fe80::a"))
+	for _, value := range []string{"fe80::a%eth1", "fe80::1%1", "::FFFF:C0A8:1%1"} {
+		err := schema.VisitJSON(value)
+		require.ErrorContains(t, err, "Not an IPv6 address (it has a zone)", value)
+	}
+
+	// An IPv6 address is still reported as such to the ipv4 format
+	err := NewIPValidator(true).Validate("fe80::a%eth1")
+	require.ErrorContains(t, err, "Not an IPv4 address (it's IPv6)")
+}
+
 func TestFormatCallback_WrapError(t *testing.T) {
 	KeepGlobalFormats(t)
 

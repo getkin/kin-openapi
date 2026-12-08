@@ -26,10 +26,10 @@ var ErrAuthenticationServiceMissing = errors.New("missing AuthenticationFunc")
     is defined for the request validator
 
 var ErrEncodedPathSeparator error = &routers.RouteError{Reason: "path contains an encoded path separator resolving to another operation"}
-    ErrEncodedPathSeparator is returned when a request path holds an encoded
-    path separator and the decoded path resolves to another operation than the
-    escaped path does. Serving such a request would validate one operation while
-    the wrapped handler serves the other one.
+    ErrEncodedPathSeparator is returned when a request path holds
+    percent-encoded characters and the decoded path resolves to another
+    operation than the escaped path does. Serving such a request would validate
+    one operation while the wrapped handler serves the other one.
 
 var ErrInvalidEmptyValue = errors.New("empty value is not allowed")
     ErrInvalidEmptyValue is returned when a value of a parameter or request body
@@ -108,6 +108,9 @@ func ValidateParameter(ctx context.Context, input *RequestValidationInput, param
     with ErrInvalidEmptyValue cause when a value of a required parameter is not
     defined. The function returns RequestError with a openapi3.SchemaError cause
     when a value is invalid by JSON schema.
+
+    A header parameter named "Accept", "Content-Type" or "Authorization" is
+    ignored, as the specification requires.
 
 func ValidateRequest(ctx context.Context, input *RequestValidationInput) error
     ValidateRequest is used to validate the given input according to previous

@@ -205,3 +205,22 @@ paths:
 		})
 	}
 }
+
+func TestPathsInMatchingOrderByLiteralPrefix(t *testing.T) {
+	t.Parallel()
+	paths := openapi3.NewPaths()
+	require.Empty(t, paths.InMatchingOrderByLiteralPrefix())
+
+	const (
+		concrete = "/a"
+		capture  = "/a/{longNameForACatchAll:.*}"
+		twoVars  = "/a/{x}/{y}"
+		literal  = "/a/longer/{id}"
+		suffix   = "/a/longer/{id}.json"
+	)
+	for _, path := range []string{twoVars, literal, capture, concrete, suffix} {
+		paths.Set(path, &openapi3.PathItem{})
+	}
+	// Same prefix: fewer variables first, then the usual descending lexical order.
+	require.Equal(t, []string{concrete, suffix, literal, capture, twoVars}, paths.InMatchingOrderByLiteralPrefix())
+}

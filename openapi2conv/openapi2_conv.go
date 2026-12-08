@@ -87,8 +87,10 @@ func ToV3WithLoader(doc2 *openapi2.T, loader *openapi3.Loader, location *url.URL
 		}
 	}
 
-	if paths := doc2.Paths; len(paths) != 0 {
+	pathsExtensions := stripNonExtensions(maps.Clone(doc2.PathsExtensions))
+	if paths := doc2.Paths; len(paths) != 0 || len(pathsExtensions) != 0 {
 		doc3.Paths = openapi3.NewPathsWithCapacity(len(paths))
+		doc3.Paths.Extensions = pathsExtensions
 		for path, pathItem := range paths {
 			r, err := ToV3PathItem(doc2, doc3.Components, pathItem, doc2.Consumes)
 			if err != nil {
@@ -140,6 +142,13 @@ func ToV3PathItem(doc2 *openapi2.T, components *openapi3.Components, pathItem *o
 		Extensions: stripNonExtensions(pathItem.Extensions),
 	}
 	for method, operation := range pathItem.Operations() {
+		// The produces of the document applies to an operation declaring
+		// none. An empty list clears it.
+		if operation.Produces == nil && doc2 != nil {
+			inherited := *operation
+			inherited.Produces = doc2.Produces
+			operation = &inherited
+		}
 		doc3Operation, err := ToV3Operation(components, pathItem, operation, consumes)
 		if err != nil {
 			return nil, err
@@ -832,6 +841,9 @@ func FromV3(doc3 *openapi3.T) (*openapi2.T, error) {
 		doc2.Schemes = append(doc2.Schemes, "http")
 	}
 
+	if doc3.Paths != nil {
+		doc2.PathsExtensions = stripNonExtensions(maps.Clone(doc3.Paths.Extensions))
+	}
 	for path, pathItem := range doc3.Paths.Map() {
 		if pathItem == nil {
 			continue
