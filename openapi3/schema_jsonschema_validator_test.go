@@ -326,3 +326,27 @@ func TestBuiltInValidatorStillWorks(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestJSONSchema2020Validator_OASDialect(t *testing.T) {
+	t.Parallel()
+
+	for _, dialect := range []string{
+		"",
+		"https://json-schema.org/draft/2020-12/schema",
+		"https://spec.openapis.org/oas/3.1/dialect/base",
+		"https://spec.openapis.org/oas/3.1/dialect/base#",
+	} {
+		t.Run(dialect, func(t *testing.T) {
+			schema := &openapi3.Schema{
+				SchemaDialect: dialect,
+				PrefixItems:   openapi3.SchemaRefs{{Value: &openapi3.Schema{Type: &openapi3.Types{"string"}}}},
+			}
+
+			err := schema.VisitJSON([]any{"a"}, openapi3.EnableJSONSchema2020())
+			require.NoError(t, err)
+
+			err = schema.VisitJSON([]any{1.0}, openapi3.EnableJSONSchema2020())
+			require.ErrorContains(t, err, "got number, want string")
+		})
+	}
+}

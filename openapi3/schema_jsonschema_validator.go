@@ -47,6 +47,7 @@ func newJSONSchemaValidator(schema *Schema, settings *schemaValidationSettings) 
 	// Create compiler
 	compiler := jsonschema.NewCompiler()
 	compiler.DefaultDraft(jsonschema.Draft2020)
+	compiler.UseLoader(oasDialectLoader{})
 
 	// Keep enforcing the formats the built-in validator enforces
 	registerFormatValidators(compiler, schemaMap, settings)
@@ -486,4 +487,25 @@ func schemaHasJSONSchema2020FallbackGuardKeyword(schema *Schema) bool {
 		schema.If != nil || schema.Then != nil || schema.Else != nil ||
 		len(schema.DependentRequired) != 0 || len(schema.Defs) != 0 ||
 		schema.ContentSchema != nil
+}
+
+// oasDialectLoader serves the metaschema of an OAS dialect, so that a schema
+// naming one in $schema compiles. Any other URL is loaded as it is by default.
+type oasDialectLoader struct{}
+
+func (oasDialectLoader) Load(url string) (any, error) {
+	if isOASDialect(url) {
+		// An OAS dialect is JSON Schema 2020-12 with annotations added.
+		return map[string]any{"$schema": jsonSchema2020URL, "$id": url}, nil
+	}
+	return jsonschema.FileLoader{}.Load(url)
+}
+
+const jsonSchema2020URL = "https://json-schema.org/draft/2020-12/schema"
+
+// isOASDialect tells whether url identifies the Schema Object dialect of an
+// OpenAPI version, such as https://spec.openapis.org/oas/3.1/dialect/base.
+func isOASDialect(url string) bool {
+	version, ok := strings.CutPrefix(url, "https://spec.openapis.org/oas/")
+	return ok && strings.Contains(version, "/dialect/")
 }
