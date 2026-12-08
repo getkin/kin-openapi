@@ -120,6 +120,9 @@ func (v *Validator) Middleware(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		route, pathParams, err := v.router.FindRoute(r)
+		if err == nil {
+			err = checkEncodedPath(v.router, r, route)
+		}
 		if err != nil {
 			v.logFunc(ctx, "validation error: failed to find route for "+r.URL.String(), err)
 			v.errFunc(ctx, w, http.StatusNotFound, ErrCodeCannotFindRoute, err)

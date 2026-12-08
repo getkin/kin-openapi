@@ -3,6 +3,7 @@ package openapi3
 import (
 	"cmp"
 	"context"
+	"math"
 	"slices"
 	"strings"
 )
@@ -168,6 +169,24 @@ func (paths *Paths) InMatchingOrder() []string {
 			ordered = append(ordered, ps...)
 		}
 	}
+	return ordered
+}
+
+// InMatchingOrderByLiteralPrefix puts concrete paths first, then orders
+// templated paths by the length of the literal prefix before their first
+// variable. Paths with the same prefix length retain their InMatchingOrder
+// order. This lets /files/archive/{id} take precedence over /files/{rest:.*}.
+func (paths *Paths) InMatchingOrderByLiteralPrefix() []string {
+	ordered := paths.InMatchingOrder()
+	prefixLength := func(path string) int {
+		if i := strings.IndexByte(path, '{'); i >= 0 {
+			return i
+		}
+		return math.MaxInt // Concrete paths precede any template.
+	}
+	slices.SortStableFunc(ordered, func(a, b string) int {
+		return cmp.Compare(prefixLength(b), prefixLength(a))
+	})
 	return ordered
 }
 

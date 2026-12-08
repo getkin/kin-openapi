@@ -352,7 +352,13 @@ func ValidateRequestBody(ctx context.Context, input *RequestValidationInput, req
 		if requestBody.Required {
 			return &RequestError{Input: input, RequestBody: requestBody, Err: ErrInvalidRequired}
 		}
-		return nil
+		inputMIME := req.Header.Get(headerCT)
+		if inputMIME == "" || requestBody.Content.Get(inputMIME) == nil {
+			// The optional request body was omitted, so skip validation.
+			return nil
+		}
+		// The request advertises a media type that the operation documents:
+		// fall through so that the empty body is still decoded and validated.
 	}
 
 	content := requestBody.Content

@@ -1310,6 +1310,18 @@ func (header *Header) UnmarshalYAML(node *yaml.Node) error
 func (header *Header) Validate(ctx context.Context, opts ...ValidationOption) error
     Validate returns an error if Header does not comply with the OpenAPI spec.
 
+type HeaderAllowEmptyValueForbidden struct{ ValidationError }
+
+func (e *HeaderAllowEmptyValueForbidden) As(target any) bool
+
+func (e *HeaderAllowEmptyValueForbidden) Code() string
+
+type HeaderAllowReservedForbidden struct{ ValidationError }
+
+func (e *HeaderAllowReservedForbidden) As(target any) bool
+
+func (e *HeaderAllowReservedForbidden) Code() string
+
 type HeaderContentSchemaExactlyOne struct{ ValidationError }
 
 func (e *HeaderContentSchemaExactlyOne) As(target any) bool
@@ -2517,6 +2529,12 @@ func (paths *Paths) InMatchingOrder() []string
     https://github.com/OAI/OpenAPI-Specification/blob/main/versions/3.0.3.md#paths-object
     When matching URLs, concrete (non-templated) paths would be matched before
     their templated counterparts.
+
+func (paths *Paths) InMatchingOrderByLiteralPrefix() []string
+    InMatchingOrderByLiteralPrefix puts concrete paths first, then orders
+    templated paths by the length of the literal prefix before their first
+    variable. Paths with the same prefix length retain their InMatchingOrder
+    order. This lets /files/archive/{id} take precedence over /files/{rest:.*}.
 
 func (paths Paths) JSONLookup(token string) (any, error)
     JSONLookup implements
@@ -4433,9 +4451,11 @@ func EnableSchemaDefaultsValidation() ValidationOption
     validated against their schema.
 
 func EnableSchemaFormatValidation() ValidationOption
-    EnableSchemaFormatValidation makes Validate not return an error when
-    validating documents that mention schema formats that are not defined by the
-    OpenAPIv3 specification. By default, schema format validation is disabled.
+    EnableSchemaFormatValidation makes Validate return an error when
+    validating documents that mention schema formats that are not defined
+    by the OpenAPIv3 specification nor with DefineStringFormatValidator,
+    DefineNumberFormatValidator or DefineIntegerFormatValidator. By default,
+    schema format validation is disabled.
 
 func EnableSchemaPatternValidation() ValidationOption
     EnableSchemaPatternValidation does the opposite of

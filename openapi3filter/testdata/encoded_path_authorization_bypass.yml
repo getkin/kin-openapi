@@ -11,6 +11,17 @@ paths:
       responses:
         "204":
           description: public route
+  /public/{name}:
+    get:
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "202":
+          description: protected route
   /{id}:
     get:
       parameters:

@@ -3,7 +3,7 @@ package openapi3filter
 import (
 	"context"
 	"net/http"
-	"strings"
+	"net/url"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/routers"
@@ -80,10 +80,10 @@ func (h *ValidationHandler) before(w http.ResponseWriter, r *http.Request) (hand
 	return false
 }
 
-// ErrEncodedPathSeparator is returned when a request path holds an encoded path
-// separator and the decoded path resolves to another operation than the escaped
-// path does. Serving such a request would validate one operation while the
-// wrapped handler serves the other one.
+// ErrEncodedPathSeparator is returned when a request path holds percent-encoded
+// characters and the decoded path resolves to another operation than the
+// escaped path does. Serving such a request would validate one operation while
+// the wrapped handler serves the other one.
 var ErrEncodedPathSeparator error = &routers.RouteError{Reason: "path contains an encoded path separator resolving to another operation"}
 
 func (h *ValidationHandler) validateRequest(r *http.Request) error {
@@ -93,7 +93,7 @@ func (h *ValidationHandler) validateRequest(r *http.Request) error {
 		return err
 	}
 
-	if err := h.checkEncodedPathSeparator(r, route); err != nil {
+	if err := checkEncodedPath(h.router, r, route); err != nil {
 		return err
 	}
 
@@ -115,29 +115,38 @@ func (h *ValidationHandler) validateRequest(r *http.Request) error {
 	return nil
 }
 
-// checkEncodedPathSeparator rejects a request whose encoded path separators make
-// r.URL.Path and r.URL.RawPath select different operations. The router matches
-// on the decoded path while routers such as gorilla/mux with UseEncodedPath
-// match on the escaped one, so the operation validated here — its security
-// requirements included — would not be the operation the wrapped handler serves.
-func (h *ValidationHandler) checkEncodedPathSeparator(r *http.Request, route *routers.Route) error {
+// checkEncodedPath rejects a request whose percent-encoded path resolves to
+// another operation depending on whether it is matched decoded or escaped.
+// Routers disagree on which form they match (legacy matches r.URL.Path,
+// gorillamux and gorilla/mux with UseEncodedPath match r.URL.EscapedPath()),
+// so the operation validated here — its security requirements included —
+// could otherwise differ from the one the wrapped handler serves.
+func checkEncodedPath(router routers.Router, r *http.Request, route *routers.Route) error {
 	escapedPath := r.URL.EscapedPath()
-	segment := escapedPath
-	for _, separator := range []string{"%2F", "%2f"} {
-		segment = strings.ReplaceAll(segment, separator, "~")
-	}
-	if segment == escapedPath {
+	if escapedPath == (&url.URL{Path: r.URL.Path}).EscapedPath() {
 		return nil
 	}
 
 	shadow := r.Clone(r.Context())
-	shadow.URL.Path, shadow.URL.RawPath = segment, ""
-	escapedRoute, _, err := h.router.FindRoute(shadow)
-	if err != nil ||
-		escapedRoute.Method != route.Method ||
-		escapedRoute.Path != route.Path ||
-		escapedRoute.Operation != route.Operation {
-		return ErrEncodedPathSeparator
+	shadow.URL.RawPath = ""
+	// Matching the escaped path as a literal keeps each encoded character
+	// inside its segment.
+	for _, path := range []string{escapedPath, r.URL.Path} {
+		shadow.URL.Path = path
+		other, _, err := router.FindRoute(shadow)
+		if err != nil {
+			// An encoded slash inside a path parameter value leaves the decoded
+			// path unroutable: see https://github.com/getkin/kin-openapi/pull/400
+			if path == r.URL.Path {
+				continue
+			}
+			return ErrEncodedPathSeparator
+		}
+		if other.Method != route.Method ||
+			other.Path != route.Path ||
+			other.Operation != route.Operation {
+			return ErrEncodedPathSeparator
+		}
 	}
 
 	return nil
