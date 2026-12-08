@@ -272,6 +272,11 @@ func collectExtensions(node *yaml.Node, known map[string]struct{}) (map[string]a
 	var ext map[string]any
 	var names []string
 	for _, kv := range mappingPairs(node) {
+		if k := kv[0]; k.Kind == yaml.MappingNode || k.Kind == yaml.SequenceNode {
+			// As a typed decode does: read as its empty Value, such a key
+			// would be written back as "".
+			return nil, nil, fmt.Errorf("line %d: cannot construct %s into string", k.Line, k.Tag)
+		}
 		key := kv[0].Value
 		if _, ok := known[key]; ok {
 			continue
