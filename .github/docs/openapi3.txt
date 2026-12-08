@@ -1749,7 +1749,9 @@ type Loader struct {
 
 	// Has unexported fields.
 }
-    Loader helps deserialize an OpenAPIv3 document
+    Loader helps deserialize an OpenAPIv3 document. A Loader is unsafe for
+    concurrent use. When request handlers load documents concurrently, call
+    NewLoader in each handler.
 
 func NewLoader() *Loader
     NewLoader returns an empty Loader
