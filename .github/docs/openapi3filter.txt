@@ -160,9 +160,22 @@ type AuthenticationInput struct {
 	SecuritySchemeName     string
 	SecurityScheme         *openapi3.SecurityScheme
 	Scopes                 []string
+	// Has unexported fields.
 }
 
 func (input *AuthenticationInput) NewError(err error) error
+
+func (input *AuthenticationInput) OnValid(fn func())
+    OnValid registers fn to be called once every security scheme in the security
+    requirement containing this scheme has been validated. For example, given:
+
+        security:
+          - ClientId: []
+            ClientSecret: []
+
+    fn is called only if both ClientId and ClientSecret pass. Callbacks run in
+    scheme-name order, after the request body has been restored. Calling OnValid
+    again replaces the previously registered fn.
 
 type BodyDecoder func(io.Reader, http.Header, *openapi3.SchemaRef, EncodingFn) (any, error)
     BodyDecoder is an interface to decode a body of a request or response.
