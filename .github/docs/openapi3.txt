@@ -161,11 +161,6 @@ var SkipSubtree = errors.New("skip schema subtree")
 
 FUNCTIONS
 
-func BoolPtr(value bool) *bool
-    BoolPtr is a helper for defining OpenAPI schemas.
-
-    Deprecated: Use Ptr instead.
-
 func DefaultRefNameResolver(doc *T, ref ComponentRef) string
     DefaultRefResolver is a default implementation of refNameResolver for the
     InternalizeRefs function.
@@ -214,24 +209,11 @@ func DefineStringFormatValidator(name string, validator StringFormatValidator)
     DefineStringFormatValidator defines a custom format validator for a given
     string format.
 
-func Float64Ptr(value float64) *float64
-    Float64Ptr is a helper for defining OpenAPI schemas.
-
-    Deprecated: Use Ptr instead.
-
-func Int64Ptr(value int64) *int64
-    Int64Ptr is a helper for defining OpenAPI schemas.
-
-    Deprecated: Use Ptr instead.
-
 func PathItemMethods() []string
     PathItemMethods returns the HTTP methods that have a dedicated Path Item
     Object field, sorted. Any other method an operation is registered under
     lives in AdditionalOperations, so a caller that treats the two groups
     differently can tell them apart without listing the fixed methods itself.
-
-func Ptr[T any](value T) *T
-    Ptr is a helper for defining OpenAPI schemas.
 
 func ReadFromFile(loader *Loader, location *url.URL) ([]byte, error)
     ReadFromFile is a ReadFromURIFunc which reads local file URIs.
@@ -282,11 +264,6 @@ func RegisterArrayUniqueItemsChecker(fn SliceUniqueItemsChecker)
     RegisterArrayUniqueItemsChecker is used to register a customized function
     used to check if JSON array have unique items. Passing nil restores the
     default checker.
-
-func Uint64Ptr(value uint64) *uint64
-    Uint64Ptr is a helper for defining OpenAPI schemas.
-
-    Deprecated: Use Ptr instead.
 
 func ValidateIdentifier(value string) error
     ValidateIdentifier returns an error if the given component name does not

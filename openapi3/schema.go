@@ -1355,12 +1355,12 @@ func (schema *Schema) WithMaxProperties(i int64) *Schema {
 }
 
 func (schema *Schema) WithAnyAdditionalProperties() *Schema {
-	schema.AdditionalProperties = AdditionalProperties{Has: Ptr(true)}
+	schema.AdditionalProperties = AdditionalProperties{Has: new(true)}
 	return schema
 }
 
 func (schema *Schema) WithoutAdditionalProperties() *Schema {
-	schema.AdditionalProperties = AdditionalProperties{Has: Ptr(false)}
+	schema.AdditionalProperties = AdditionalProperties{Has: new(false)}
 	return schema
 }
 

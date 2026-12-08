@@ -22,8 +22,8 @@ import (
 )
 
 var (
-	explode   = openapi3.Ptr(true)
-	noExplode = openapi3.Ptr(false)
+	explode   = new(true)
+	noExplode = new(false)
 	arrayOf   = func(items *openapi3.SchemaRef) *openapi3.SchemaRef {
 		return &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"array"}, Items: items}}
 	}
@@ -1984,7 +1984,7 @@ func TestDecodeBody(t *testing.T) {
 				WithProperty("b", openapi3.NewIntegerSchema()).
 				WithProperty("c", openapi3.NewArraySchema().WithItems(openapi3.NewStringSchema())),
 			encoding: map[string]*openapi3.Encoding{
-				"c": {Style: openapi3.SerializationSpaceDelimited, Explode: openapi3.Ptr(false)},
+				"c": {Style: openapi3.SerializationSpaceDelimited, Explode: new(false)},
 			},
 			want: map[string]any{"a": "a1", "b": int64(10), "c": []any{"c1", "c2"}},
 		},
@@ -1997,7 +1997,7 @@ func TestDecodeBody(t *testing.T) {
 				WithProperty("b", openapi3.NewIntegerSchema()).
 				WithProperty("c", openapi3.NewArraySchema().WithItems(openapi3.NewStringSchema())),
 			encoding: map[string]*openapi3.Encoding{
-				"c": {Style: openapi3.SerializationPipeDelimited, Explode: openapi3.Ptr(false)},
+				"c": {Style: openapi3.SerializationPipeDelimited, Explode: new(false)},
 			},
 			want: map[string]any{"a": "a1", "b": int64(10), "c": []any{"c1", "c2"}},
 		},
@@ -2050,7 +2050,7 @@ func TestDecodeBody(t *testing.T) {
 					WithProperty("e", openapi3.NewObjectSchema().
 						WithProperty("e1", openapi3.NewIntegerSchema()))),
 			encoding: map[string]*openapi3.Encoding{
-				"d": {Style: openapi3.SerializationDeepObject, Explode: openapi3.Ptr(true)},
+				"d": {Style: openapi3.SerializationDeepObject, Explode: new(true)},
 			},
 			want: map[string]any{"d": map[string]any{"e": map[string]any{"e1": int64(10)}}},
 		},
@@ -2064,7 +2064,7 @@ func TestDecodeBody(t *testing.T) {
 					WithProperty("d1", openapi3.NewStringSchema()).
 					WithProperty("d2", openapi3.NewIntegerSchema())),
 			encoding: map[string]*openapi3.Encoding{
-				"d": {Style: openapi3.SerializationForm, Explode: openapi3.Ptr(false)},
+				"d": {Style: openapi3.SerializationForm, Explode: new(false)},
 			},
 			want: map[string]any{"a": "a1", "d": map[string]any{"d1": "d1", "d2": int64(10)}},
 		},
@@ -2287,7 +2287,7 @@ func TestUrlencodedBodyObjectPropertyWithExplodedForm(t *testing.T) {
 		WithProperty("d", openapi3.NewObjectSchema().WithProperty("d1", openapi3.NewStringSchema()))
 	for name, encoding := range map[string]*openapi3.Encoding{
 		"no encoding":  nil,
-		"form explode": {Style: openapi3.SerializationForm, Explode: openapi3.Ptr(true)},
+		"form explode": {Style: openapi3.SerializationForm, Explode: new(true)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

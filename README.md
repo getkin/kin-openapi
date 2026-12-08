@@ -330,6 +330,7 @@ for _, path := range doc.Paths.InMatchingOrder() {
 ## CHANGELOG: Sub-v1 breaking API changes
 
 ### v0.154.0
+* Removed `openapi3.Ptr[T any](T) *T`, `openapi3.BoolPtr(..)`, `openapi3.Float64Ptr(..)`, `openapi3.Int64Ptr(..)` and `openapi3.Uint64Ptr(..)` now that Go 1.26 is the minimum supported version: use `new(..)` instead, e.g. `new(true)` or `new(0.0)` for a `*float64`.
 * With `openapi3.EnableSchemaFormatValidation()`, `(*openapi3.Schema).Validate(..)` now also rejects an unknown `format` on a schema without `type`, as it does for `type: string`, `number` and `integer`. A format known for any of these types is still accepted.
 * The `ipv6` string format enabled by `openapi3.DefineIPv6Format()` (and `openapi3.NewIPValidator(false)`) now rejects an address with a zone, such as `fe80::1%eth0`, as the zone is not part of an IPv6 address.
 * `openapi3filter.ValidateParameter` (hence `ValidateRequest` and `Validator.Middleware`) now ignores a header parameter named `Accept`, `Content-Type` or `Authorization`, as every version's Parameter Object says it "SHALL be ignored". Such a parameter used to be enforced: a request was rejected when one was `required` and absent, or when its value did not match the parameter's schema, and the `default` of one was added to the request the handler received. The name is compared canonically, as the header decoder already does, so `content-type` names the same header as `Content-Type`.
