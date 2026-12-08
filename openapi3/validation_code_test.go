@@ -49,6 +49,8 @@ func codedErrorInventory() []openapi3.CodedError {
 		&openapi3.ExampleViolatesSchema{},
 		&openapi3.ExternalDocsURLRequired{},
 		&openapi3.ExtraSiblingFieldsError{},
+		&openapi3.HeaderAllowEmptyValueForbidden{},
+		&openapi3.HeaderAllowReservedForbidden{},
 		&openapi3.HeaderContentSchemaExactlyOne{},
 		&openapi3.HeaderContentSingleEntry{},
 		&openapi3.HeaderInForbidden{},

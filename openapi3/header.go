@@ -58,6 +58,17 @@ func (header *Header) Validate(ctx context.Context, opts ...ValidationOption) er
 		return newHeaderInForbidden(header.Origin)
 	}
 
+	// A header's location is fixed, so the Parameter Object fields that only
+	// mean something in another location are forbidden here. Both 3.0.4 and
+	// 3.1.1 say so in the sentence that also pins style to simple:
+	// "allowEmptyValue and allowReserved MUST NOT be used".
+	if header.AllowEmptyValue {
+		return newHeaderAllowEmptyValueForbidden(header.Origin)
+	}
+	if header.AllowReserved {
+		return newHeaderAllowReservedForbidden(header.Origin)
+	}
+
 	// Validate a parameter's serialization method.
 	sm, err := header.SerializationMethod()
 	if err != nil {
