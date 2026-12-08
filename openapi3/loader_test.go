@@ -15,6 +15,19 @@ import (
 
 const addr = "localhost:7965"
 
+func TestConcurrentLoadsWithSeparateLoaders(t *testing.T) {
+	for _, title := range []string{"first", "second"} {
+		title := title
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+			spec := fmt.Sprintf(`{"openapi":"3.0.0","info":{"title":%q,"version":"1"},"paths":{}}`, title)
+			doc, err := NewLoader().LoadFromData([]byte(spec))
+			require.NoError(t, err)
+			require.Equal(t, title, doc.Info.Title)
+		})
+	}
+}
+
 func TestLoadYAML(t *testing.T) {
 	t.Parallel()
 
