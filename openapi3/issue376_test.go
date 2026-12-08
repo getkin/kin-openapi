@@ -51,7 +51,7 @@ func TestExclusiveValuesOfValuesAdditionalProperties(t *testing.T) {
 
 	schema := &openapi3.Schema{
 		AdditionalProperties: openapi3.AdditionalProperties{
-			Has:    openapi3.Ptr(false),
+			Has:    new(false),
 			Schema: openapi3.NewSchemaRef("", &openapi3.Schema{}),
 		},
 	}
@@ -60,7 +60,7 @@ func TestExclusiveValuesOfValuesAdditionalProperties(t *testing.T) {
 
 	schema = &openapi3.Schema{
 		AdditionalProperties: openapi3.AdditionalProperties{
-			Has: openapi3.Ptr(false),
+			Has: new(false),
 		},
 	}
 	err = schema.Validate(t.Context())

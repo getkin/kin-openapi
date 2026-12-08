@@ -415,13 +415,13 @@ func ToV3Parameter(components *openapi3.Components, parameter *openapi2.Paramete
 func toV3QueryStyle(collectionFormat string) (string, *bool) {
 	switch collectionFormat {
 	case "csv":
-		return openapi3.SerializationForm, openapi3.Ptr(false)
+		return openapi3.SerializationForm, new(false)
 	case "ssv":
-		return openapi3.SerializationSpaceDelimited, openapi3.Ptr(false)
+		return openapi3.SerializationSpaceDelimited, new(false)
 	case "pipes":
-		return openapi3.SerializationPipeDelimited, openapi3.Ptr(false)
+		return openapi3.SerializationPipeDelimited, new(false)
 	case "multi":
-		return openapi3.SerializationForm, openapi3.Ptr(true)
+		return openapi3.SerializationForm, new(true)
 	}
 	return "", nil
 }

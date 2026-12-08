@@ -267,7 +267,7 @@ func TestValidationError_SchemaFieldFor31PlusLeaves(t *testing.T) {
 		},
 		{
 			name:   "numeric exclusiveMinimum",
-			schema: &openapi3.Schema{Type: &openapi3.Types{"number"}, ExclusiveMin: openapi3.ExclusiveBound{Value: openapi3.Float64Ptr(0)}},
+			schema: &openapi3.Schema{Type: &openapi3.Types{"number"}, ExclusiveMin: openapi3.ExclusiveBound{Value: new(0.0)}},
 			leafCheck: func(t *testing.T, err error) {
 				var l *openapi3.ExclusiveBoundNumberFor31Plus
 				require.True(t, errors.As(err, &l))
@@ -276,7 +276,7 @@ func TestValidationError_SchemaFieldFor31PlusLeaves(t *testing.T) {
 		},
 		{
 			name:   "numeric exclusiveMaximum",
-			schema: &openapi3.Schema{Type: &openapi3.Types{"number"}, ExclusiveMax: openapi3.ExclusiveBound{Value: openapi3.Float64Ptr(10)}},
+			schema: &openapi3.Schema{Type: &openapi3.Types{"number"}, ExclusiveMax: openapi3.ExclusiveBound{Value: new(10.0)}},
 			leafCheck: func(t *testing.T, err error) {
 				var l *openapi3.ExclusiveBoundNumberFor31Plus
 				require.True(t, errors.As(err, &l))
@@ -2560,8 +2560,8 @@ func TestValidationError_TypeAndExclusiveBoundForms(t *testing.T) {
 
 	for _, schema := range []*openapi3.Schema{
 		{Type: &openapi3.Types{"string"}},
-		{Type: &openapi3.Types{"number"}, Min: openapi3.Float64Ptr(0), ExclusiveMin: openapi3.ExclusiveBound{Bool: openapi3.BoolPtr(true)}},
-		{Type: &openapi3.Types{"number"}, Max: openapi3.Float64Ptr(10), ExclusiveMax: openapi3.ExclusiveBound{Bool: openapi3.BoolPtr(true)}},
+		{Type: &openapi3.Types{"number"}, Min: new(0.0), ExclusiveMin: openapi3.ExclusiveBound{Bool: new(true)}},
+		{Type: &openapi3.Types{"number"}, Max: new(10.0), ExclusiveMax: openapi3.ExclusiveBound{Bool: new(true)}},
 	} {
 		assert.NoError(t, schema.Validate(t.Context()))
 		if schema.Type.Is("string") {
@@ -2573,8 +2573,8 @@ func TestValidationError_TypeAndExclusiveBoundForms(t *testing.T) {
 
 	for _, schema := range []*openapi3.Schema{
 		{Type: &openapi3.Types{"string", "null"}},
-		{Type: &openapi3.Types{"number"}, ExclusiveMin: openapi3.ExclusiveBound{Value: openapi3.Float64Ptr(0)}},
-		{Type: &openapi3.Types{"number"}, ExclusiveMax: openapi3.ExclusiveBound{Value: openapi3.Float64Ptr(10)}},
+		{Type: &openapi3.Types{"number"}, ExclusiveMin: openapi3.ExclusiveBound{Value: new(0.0)}},
+		{Type: &openapi3.Types{"number"}, ExclusiveMax: openapi3.ExclusiveBound{Value: new(10.0)}},
 	} {
 		assert.Error(t, schema.Validate(t.Context()))
 		assert.NoError(t, schema.Validate(ctx31))
@@ -2589,8 +2589,8 @@ func TestValidationError_ExclusiveBoundBooleanBefore31(t *testing.T) {
 	ctx31 := openapi3.WithValidationOptions(t.Context(), openapi3.IsOpenAPI31OrLater())
 
 	for field, schema := range map[string]*openapi3.Schema{
-		"exclusiveMinimum": {Type: &openapi3.Types{"number"}, Min: openapi3.Float64Ptr(0), ExclusiveMin: openapi3.ExclusiveBound{Bool: openapi3.BoolPtr(true)}},
-		"exclusiveMaximum": {Type: &openapi3.Types{"number"}, Max: openapi3.Float64Ptr(10), ExclusiveMax: openapi3.ExclusiveBound{Bool: openapi3.BoolPtr(false)}},
+		"exclusiveMinimum": {Type: &openapi3.Types{"number"}, Min: new(0.0), ExclusiveMin: openapi3.ExclusiveBound{Bool: new(true)}},
+		"exclusiveMaximum": {Type: &openapi3.Types{"number"}, Max: new(10.0), ExclusiveMax: openapi3.ExclusiveBound{Bool: new(false)}},
 	} {
 		t.Run(field, func(t *testing.T) {
 			err := schema.Validate(ctx31)

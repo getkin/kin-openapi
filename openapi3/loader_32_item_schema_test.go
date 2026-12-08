@@ -68,7 +68,7 @@ func TestWalkSchemasVisitsMediaTypeItemSchema(t *testing.T) {
 			Get: &openapi3.Operation{
 				Responses: openapi3.NewResponses(openapi3.WithStatus(200, &openapi3.ResponseRef{
 					Value: &openapi3.Response{
-						Description: openapi3.Ptr("event stream"),
+						Description: new("event stream"),
 						Content: openapi3.Content{
 							"text/event-stream": {ItemSchema: itemSchema},
 						},

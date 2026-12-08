@@ -21,10 +21,10 @@ func TestQueryCollectionFormat(t *testing.T) {
 		explode          *bool
 	}{
 		{collectionFormat: "", style: "", explode: nil},
-		{collectionFormat: "csv", style: openapi3.SerializationForm, explode: openapi3.Ptr(false)},
-		{collectionFormat: "ssv", style: openapi3.SerializationSpaceDelimited, explode: openapi3.Ptr(false)},
-		{collectionFormat: "pipes", style: openapi3.SerializationPipeDelimited, explode: openapi3.Ptr(false)},
-		{collectionFormat: "multi", style: openapi3.SerializationForm, explode: openapi3.Ptr(true)},
+		{collectionFormat: "csv", style: openapi3.SerializationForm, explode: new(false)},
+		{collectionFormat: "ssv", style: openapi3.SerializationSpaceDelimited, explode: new(false)},
+		{collectionFormat: "pipes", style: openapi3.SerializationPipeDelimited, explode: new(false)},
+		{collectionFormat: "multi", style: openapi3.SerializationForm, explode: new(true)},
 		{collectionFormat: "tsv", style: "", explode: nil},
 	} {
 		t.Run("collectionFormat="+tc.collectionFormat, func(t *testing.T) {

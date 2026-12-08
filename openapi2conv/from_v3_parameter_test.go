@@ -44,7 +44,7 @@ func TestFromV3ParameterSchemas(t *testing.T) {
 			Schema: &openapi3.SchemaRef{Value: &openapi3.Schema{
 				Type:      &openapi3.Types{"string"},
 				Format:    "binary",
-				MaxLength: openapi3.Ptr(uint64(64)),
+				MaxLength: new(uint64(64)),
 			}},
 		}}
 		got, err := openapi2conv.FromV3Parameter(param, nil)
@@ -55,7 +55,7 @@ func TestFromV3ParameterSchemas(t *testing.T) {
 			Required:  true,
 			Type:      &openapi3.Types{"string"},
 			Format:    "binary",
-			MaxLength: openapi3.Ptr(uint64(64)),
+			MaxLength: new(uint64(64)),
 		}, got)
 	})
 
