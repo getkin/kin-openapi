@@ -385,8 +385,8 @@ func targetTypeError[T, S any](err error) error {
 		}
 		return loadErrs
 	}
-	var typeErr *yaml.TypeError
-	if !errors.As(err, &typeErr) {
+	typeErr, ok := errors.AsType[*yaml.TypeError](err)
+	if !ok {
 		return err
 	}
 	for i, message := range typeErr.Errors {
