@@ -38,6 +38,9 @@ func (servers Servers) MatchURL(parsedURL *url.URL) (*Server, []string, string) 
 	// separator must not keep two segments together.
 	u := *parsedURL
 	u.RawPath = ""
+	// Userinfo is no part of a server URL: "http://example.@v3" is host
+	// "v3", not "example.@v3".
+	u.User = nil
 	rawURL := u.String()
 	// Neither the query nor the fragment is part of the path to match.
 	if i := strings.IndexAny(rawURL, "?#"); i >= 0 {
