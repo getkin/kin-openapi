@@ -274,11 +274,7 @@ func (v *jsonSchemaValidator) validate(settings *schemaValidationSettings, value
 // convertJSONSchemaError converts a jsonschema validation error to OpenAPI SchemaError format.
 // root is the validated value, from which the failing value is looked up.
 func (v *jsonSchemaValidator) convertJSONSchemaError(settings *schemaValidationSettings, err error, root any) error {
-	// TODO: Go 1.26
-	// if err, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
-	// 	return v.formatValidationError(settings, err, "", root)
-	var validationErr *jsonschema.ValidationError
-	if errors.As(err, &validationErr) {
+	if validationErr, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
 		return v.formatValidationError(settings, validationErr, "", root)
 	}
 	return err

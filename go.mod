@@ -1,6 +1,6 @@
 module github.com/getkin/kin-openapi
 
-go 1.25
+go 1.26
 
 require (
 	github.com/go-openapi/jsonpointer v0.22.5

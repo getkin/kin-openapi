@@ -1,9 +1,3 @@
-//go:build go1.26
-
-// Build-tagged go1.26 because errors.AsType was introduced in Go 1.26.
-// The file compiles only on toolchains where the function exists; on
-// older toolchains it's silently excluded.
-
 package openapi3_test
 
 import (
