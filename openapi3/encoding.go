@@ -82,7 +82,7 @@ func (encoding *Encoding) UnmarshalJSON(data []byte) error {
 	if err := unmarshalJSON(data, &x); err != nil {
 		return unmarshalError(err)
 	}
-	if err := unmarshalJSON(data, &x.Extensions); err != nil {
+	if err := unmarshalExtensions(data, &x.Extensions); err != nil {
 		return unmarshalError(err)
 	}
 
