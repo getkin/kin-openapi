@@ -89,6 +89,34 @@ func (header *Header) Validate(ctx context.Context, opts ...ValidationOption) er
 		if err := schema.Validate(ctx); err != nil {
 			return &HeaderFieldValidationError{Field: "schema", Cause: err}
 		}
+
+		// The Header Object carries the same two example rules as the
+		// Parameter Object, under its own "Fixed Fields for use with
+		// schema": the example SHOULD match the schema, and "The example
+		// and examples fields are mutually exclusive". 3.0.4 and 3.1.1
+		// word both the same way.
+		if header.Example != nil && header.Examples != nil {
+			return newHeaderExampleExamplesExclusive(header.Origin)
+		}
+		if vo := getValidationOptions(ctx); !vo.examplesValidationDisabled {
+			if example := header.Example; example != nil {
+				if err := validateExampleValue(ctx, example, schema.Value); err != nil {
+					return newSchemaValueError("example", err, header.Origin)
+				}
+			} else if examples := header.Examples; examples != nil {
+				for _, k := range componentNames(examples) {
+					v := examples[k]
+					if err := v.Validate(ctx); err != nil {
+						return &HeaderExampleValidationError{ExampleName: k, Cause: err}
+					}
+					if err := validateExampleValue(ctx, v.Value.Value, schema.Value); err != nil {
+						return newSchemaValueError("example",
+							&HeaderExampleValidationError{ExampleName: k, Cause: err},
+							exampleValueOrigin(v.Value, header.Origin))
+					}
+				}
+			}
+		}
 	}
 
 	if content := header.Content; content != nil {

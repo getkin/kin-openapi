@@ -1312,6 +1312,24 @@ func (e *HeaderContentSingleEntry) As(target any) bool
 
 func (e *HeaderContentSingleEntry) Code() string
 
+type HeaderExampleExamplesExclusive struct{ ValidationError }
+
+func (e *HeaderExampleExamplesExclusive) As(target any) bool
+
+func (e *HeaderExampleExamplesExclusive) Code() string
+
+type HeaderExampleValidationError struct {
+	// ExampleName is the example map key.
+	ExampleName string
+	Cause       error
+}
+    HeaderExampleValidationError wraps validation errors on a named example of a
+    Header Object.
+
+func (e *HeaderExampleValidationError) Error() string
+
+func (e *HeaderExampleValidationError) Unwrap() error
+
 type HeaderFieldValidationError struct {
 	// Field is "schema" or "content".
 	Field string
