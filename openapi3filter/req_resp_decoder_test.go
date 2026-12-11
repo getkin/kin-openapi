@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/getkin/kin-openapi/openapi3"
-	legacyrouter "github.com/getkin/kin-openapi/routers/legacy"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
 )
 
 var (
@@ -1790,7 +1790,7 @@ func TestDecodeParameter(t *testing.T) {
 					doc.AddOperation(path, http.MethodGet, op)
 					err = doc.Validate(t.Context())
 					require.NoError(t, err)
-					router, err := legacyrouter.NewRouter(doc)
+					router, err := gorillamux.NewRouter(doc)
 					require.NoError(t, err)
 
 					route, pathParams, err := router.FindRoute(req)

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/getkin/kin-openapi/openapi3"
-	legacyrouter "github.com/getkin/kin-openapi/routers/legacy"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
 )
 
 func TestReadOnlyWriteOnlyPropertiesValidation(t *testing.T) {
@@ -318,7 +318,7 @@ func TestReadOnlyWriteOnlyPropertiesValidation(t *testing.T) {
 			require.NoError(t, err)
 			err = doc.Validate(sl.Context)
 			require.NoError(t, err)
-			router, err := legacyrouter.NewRouter(doc)
+			router, err := gorillamux.NewRouter(doc)
 			require.NoError(t, err)
 
 			httpReq, err := http.NewRequest(http.MethodPost, "/accounts", strings.NewReader(tc.requestBody))
