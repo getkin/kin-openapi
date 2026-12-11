@@ -489,8 +489,10 @@ func schemaHasJSONSchema2020FallbackGuardKeyword(schema *Schema) bool {
 		schema.ContentSchema != nil
 }
 
-// oasDialectLoader serves the metaschema of an OAS dialect, so that a schema
-// naming one in $schema compiles. Any other URL is loaded as it is by default.
+// oasDialectLoader answers a request for an OAS dialect's metaschema with one
+// that declares JSON Schema 2020-12, so that a schema naming the dialect in
+// $schema compiles. Any other URL goes to jsonschema.FileLoader, which is the
+// loader a compiler has when none is set.
 type oasDialectLoader struct{}
 
 func (oasDialectLoader) Load(url string) (any, error) {
