@@ -90,11 +90,7 @@ func (header *Header) Validate(ctx context.Context, opts ...ValidationOption) er
 			return &HeaderFieldValidationError{Field: "schema", Cause: err}
 		}
 
-		// The Header Object carries the same two example rules as the
-		// Parameter Object, under its own "Fixed Fields for use with
-		// schema": the example SHOULD match the schema, and "The example
-		// and examples fields are mutually exclusive". 3.0.4 and 3.1.1
-		// word both the same way.
+		// similarly to Parameter validation
 		if header.Example != nil && header.Examples != nil {
 			return newHeaderExampleExamplesExclusive(header.Origin)
 		}

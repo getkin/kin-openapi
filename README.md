@@ -329,13 +329,15 @@ for _, path := range doc.Paths.InMatchingOrder() {
 
 ## CHANGELOG: Sub-v1 breaking API changes
 
+### v0.155.0
+* `(*openapi3.Header).Validate(..)` now validates the examples of a Header Object, as a Parameter Object already does.
+
 ### v0.154.0
 * Removed `openapi3.Ptr[T any](T) *T`, `openapi3.BoolPtr(..)`, `openapi3.Float64Ptr(..)`, `openapi3.Int64Ptr(..)` and `openapi3.Uint64Ptr(..)` now that Go 1.26 is the minimum supported version: use `new(..)` instead, e.g. `new(true)` or `new(0.0)` for a `*float64`.
 * With `openapi3.EnableSchemaFormatValidation()`, `(*openapi3.Schema).Validate(..)` now also rejects an unknown `format` on a schema without `type`, as it does for `type: string`, `number` and `integer`. A format known for any of these types is still accepted.
 * The `ipv6` string format enabled by `openapi3.DefineIPv6Format()` (and `openapi3.NewIPValidator(false)`) now rejects an address with a zone, such as `fe80::1%eth0`, as the zone is not part of an IPv6 address.
 * `openapi3filter.ValidateParameter` (hence `ValidateRequest` and `Validator.Middleware`) now ignores a header parameter named `Accept`, `Content-Type` or `Authorization`, as every version's Parameter Object says it "SHALL be ignored". Such a parameter used to be enforced: a request was rejected when one was `required` and absent, or when its value did not match the parameter's schema, and the `default` of one was added to the request the handler received. The name is compared canonically, as the header decoder already does, so `content-type` names the same header as `Content-Type`.
 * `openapi3filter.ValidateResponse` now compares a response header's name canonically before dropping the `Content-Type` definition the Response Object says "SHALL be ignored", so a definition written as `content-type` or `CONTENT-TYPE` is ignored too. Such a definition used to be decoded and validated: a response was rejected when it was `required` and the response carried no `Content-Type`, and when the real `Content-Type` did not match the schema of the definition.
-* `(*openapi3.Header).Validate(..)` (hence `(*openapi3.T).Validate(..)`) now applies the two example rules the Header Object states for use with `schema`, as a Parameter Object and a Media Type Object already do: `example` and `examples` are mutually exclusive (`openapi3.HeaderExampleExamplesExclusive`), and an example is validated against the header's schema (`openapi3.ExampleViolatesSchema`, wrapped in `openapi3.HeaderExampleValidationError` when it is a named one). A header used to escape both, so a document could set both fields at once, or give an example its own schema rejects. `openapi3.DisableExamplesValidation()` skips the value check here too, and leaves the two fields exclusive.
 
 ### v0.153.0
 * `openapi3filter` now parses `number` values of parameters and `application/x-www-form-urlencoded`/`multipart/form-data` bodies as decimal numbers only, so Go float literals such as `0x1p4`, `1_000`, `Inf`, `-infinity` or `NaN` are now rejected as invalid numbers.
