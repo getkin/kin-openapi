@@ -126,3 +126,69 @@ func TestFromV3RefsUnderAdditionalProperties(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, additionalPropertiesRefsV3, string(schemas))
 }
+
+// anyOf, oneOf and not are not allowed in OpenAPI 2.0, they were only
+// introduced in OpenAPI 3, so converting to v2 drops them wherever they are
+// nested under additionalProperties, while the references around them are
+// still converted.
+func TestFromV3AdditionalPropertiesDropsV3OnlyKeywords(t *testing.T) {
+	t.Parallel()
+
+	loader := openapi3.NewLoader()
+	doc3, err := loader.LoadFromData([]byte(`{
+  "openapi": "3.0.3",
+  "info": {"title": "title", "version": "1"},
+  "paths": {},
+  "components": {"schemas": {
+    "Pet": {"type": "string"},
+    "Map": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "anyOf": [{"$ref": "#/components/schemas/Pet"}],
+        "oneOf": [{"$ref": "#/components/schemas/Pet"}],
+        "not": {"$ref": "#/components/schemas/Pet"},
+        "properties": {
+          "pet": {"$ref": "#/components/schemas/Pet"},
+          "nested": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [{"$ref": "#/components/schemas/Pet"}],
+              "properties": {"pet": {"$ref": "#/components/schemas/Pet"}}
+            }
+          }
+        }
+      }
+    }
+  }}
+}`))
+	require.NoError(t, err)
+	require.NoError(t, doc3.Validate(t.Context()))
+
+	doc2, err := openapi2conv.FromV3(doc3)
+	require.NoError(t, err)
+
+	definitions, err := json.Marshal(doc2.Definitions)
+	require.NoError(t, err)
+	require.JSONEq(t, `{
+  "Pet": {"type": "string"},
+  "Map": {
+    "type": "object",
+    "additionalProperties": {
+      "type": "object",
+      "properties": {
+        "pet": {"$ref": "#/definitions/Pet"},
+        "nested": {
+          "type": "object",
+          "additionalProperties": {
+            "properties": {"pet": {"$ref": "#/definitions/Pet"}}
+          }
+        }
+      }
+    }
+  }
+}`, string(definitions))
+	require.NotContains(t, string(definitions), "anyOf")
+	require.NotContains(t, string(definitions), "oneOf")
+	require.NotContains(t, string(definitions), `"not"`)
+}
