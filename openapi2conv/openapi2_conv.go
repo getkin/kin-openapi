@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"net/http"
 	"net/url"
@@ -1325,49 +1326,60 @@ func fromV3ResponseExampleProduces(responses map[string]*openapi3.ResponseRef, c
 		if response == nil {
 			continue
 		}
-		for mime, mediaType := range response.Content {
-			if mediaType == nil {
-				continue
+		if json := response.Content["application/json"]; json != nil && json.Schema != nil {
+			hasJSONSchema = true
+		}
+		for mime := range directResponseExamples(response.Content) {
+			if mediaTypes == nil {
+				mediaTypes = make(map[string]struct{})
 			}
-			if mime == "application/json" && mediaType.Schema != nil {
-				hasJSONSchema = true
-			}
-			if mediaType.Example != nil {
-				if mediaTypes == nil {
-					mediaTypes = make(map[string]struct{})
-				}
-				mediaTypes[mime] = struct{}{}
-			}
+			mediaTypes[mime] = struct{}{}
 		}
 	}
-	if len(mediaTypes) == 0 {
-		return nil
-	}
-	// Swagger examples must use declared produces values. Keep JSON when it
-	// was implicit for a converted schema before those values were set.
-	if hasJSONSchema {
+	// Adding produces for examples must not drop the default JSON MIME type
+	// used by a schema. Leave schema-only operations unchanged.
+	if mediaTypes != nil && hasJSONSchema {
 		mediaTypes["application/json"] = struct{}{}
 	}
 	return slices.Sorted(maps.Keys(mediaTypes))
 }
 
+// directResponseExamples visits only examples that Swagger can represent
+// without choosing an arbitrary member of a named OpenAPI 3 example set.
+func directResponseExamples(content openapi3.Content) iter.Seq2[string, any] {
+	return func(yield func(string, any) bool) {
+		for mime, mediaType := range content {
+			if mediaType != nil && mediaType.Example != nil && !yield(mime, mediaType.Example) {
+				return
+			}
+		}
+	}
+}
+
 func responseValueForExamples(ref *openapi3.ResponseRef, components *openapi3.Components) *openapi3.Response {
 	// Document generators can pass unresolved local component references.
 	// A chain cannot visit more distinct entries than there are components.
-	remaining := 0
-	if components != nil {
-		remaining = len(components.Responses)
+	if ref == nil {
+		return nil
 	}
-	for ref != nil {
+	if ref.Value != nil {
+		return ref.Value
+	}
+	if components == nil {
+		return nil
+	}
+	for remaining := len(components.Responses); remaining > 0; remaining-- {
+		name, local := strings.CutPrefix(ref.Ref, "#/components/responses/")
+		if !local {
+			return nil
+		}
+		ref = components.Responses[name]
+		if ref == nil {
+			return nil
+		}
 		if ref.Value != nil {
 			return ref.Value
 		}
-		name, local := strings.CutPrefix(ref.Ref, "#/components/responses/")
-		if !local || remaining == 0 {
-			return nil
-		}
-		remaining--
-		ref = components.Responses[name]
 	}
 	return nil
 }
@@ -1526,19 +1538,16 @@ func FromV3Response(ref *openapi3.ResponseRef, components *openapi3.Components) 
 		Description: description,
 		Extensions:  stripNonExtensions(response.Extensions),
 	}
-	if ct := response.Content["application/json"]; ct != nil {
-		result.Schema, _ = FromV3SchemaRef(ct.Schema, components)
-	}
-	// Swagger 2.0 allows one example per media type, so copy the direct
-	// example without selecting from the named OpenAPI 3 examples.
-	for mime, mediaType := range response.Content {
-		if mediaType == nil || mediaType.Example == nil {
-			continue
+	if content := response.Content; content != nil {
+		if ct := content["application/json"]; ct != nil {
+			result.Schema, _ = FromV3SchemaRef(ct.Schema, components)
 		}
+	}
+	for mime, example := range directResponseExamples(response.Content) {
 		if result.Examples == nil {
 			result.Examples = make(map[string]any)
 		}
-		result.Examples[mime] = mediaType.Example
+		result.Examples[mime] = example
 	}
 	if headers := response.Headers; len(headers) > 0 {
 		var err error
