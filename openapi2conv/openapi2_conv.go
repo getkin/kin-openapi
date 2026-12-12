@@ -412,10 +412,11 @@ func ToV3Parameter(components *openapi3.Components, parameter *openapi2.Paramete
 }
 
 // toV3QueryStyle maps a query parameter's collectionFormat to the equivalent style and explode.
+// A missing collectionFormat is csv, its default in Swagger 2.0.
 // tsv has no OpenAPI 3 equivalent.
 func toV3QueryStyle(collectionFormat string) (string, *bool) {
 	switch collectionFormat {
-	case "csv":
+	case "", "csv":
 		return openapi3.SerializationForm, new(false)
 	case "ssv":
 		return openapi3.SerializationSpaceDelimited, new(false)
@@ -1487,11 +1488,10 @@ func fromV3BinaryParameter(result *openapi2.Parameter, schemaRef *openapi3.Schem
 	return result
 }
 
-// fromV3QueryStyle maps a query parameter's explicit style and explode to the equivalent collectionFormat.
+// fromV3QueryStyle maps a query parameter's style and explode to the equivalent collectionFormat.
+// Without them the parameter is style form with explode, the OpenAPI 3 default: that is multi,
+// as no collectionFormat would mean csv in Swagger 2.0.
 func fromV3QueryStyle(parameter *openapi3.Parameter) string {
-	if parameter.Style == "" && parameter.Explode == nil {
-		return ""
-	}
 	sm, err := parameter.SerializationMethod()
 	if err != nil {
 		return ""

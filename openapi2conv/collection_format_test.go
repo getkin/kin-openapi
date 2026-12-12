@@ -19,13 +19,16 @@ func TestQueryCollectionFormat(t *testing.T) {
 		collectionFormat string
 		style            string
 		explode          *bool
+		back             string
 	}{
-		{collectionFormat: "", style: "", explode: nil},
-		{collectionFormat: "csv", style: openapi3.SerializationForm, explode: new(false)},
-		{collectionFormat: "ssv", style: openapi3.SerializationSpaceDelimited, explode: new(false)},
-		{collectionFormat: "pipes", style: openapi3.SerializationPipeDelimited, explode: new(false)},
-		{collectionFormat: "multi", style: openapi3.SerializationForm, explode: new(true)},
-		{collectionFormat: "tsv", style: "", explode: nil},
+		// collectionFormat defaults to csv in Swagger 2.0.
+		{collectionFormat: "", style: openapi3.SerializationForm, explode: new(false), back: "csv"},
+		{collectionFormat: "csv", style: openapi3.SerializationForm, explode: new(false), back: "csv"},
+		{collectionFormat: "ssv", style: openapi3.SerializationSpaceDelimited, explode: new(false), back: "ssv"},
+		{collectionFormat: "pipes", style: openapi3.SerializationPipeDelimited, explode: new(false), back: "pipes"},
+		{collectionFormat: "multi", style: openapi3.SerializationForm, explode: new(true), back: "multi"},
+		// tsv has no OpenAPI 3 equivalent: it is left to the OpenAPI 3 default, form with explode.
+		{collectionFormat: "tsv", style: "", explode: nil, back: "multi"},
 	} {
 		t.Run("collectionFormat="+tc.collectionFormat, func(t *testing.T) {
 			t.Parallel()
@@ -64,11 +67,36 @@ func TestQueryCollectionFormat(t *testing.T) {
 			back, err := openapi2conv.FromV3(doc3)
 			require.NoError(t, err)
 
-			want := tc.collectionFormat
-			if want == "tsv" {
-				want = ""
-			}
-			require.Equal(t, want, back.Paths["/pets"].Get.Parameters[0].CollectionFormat)
+			require.Equal(t, tc.back, back.Paths["/pets"].Get.Parameters[0].CollectionFormat)
 		})
 	}
+}
+
+func TestQueryCollectionFormatFromV3Default(t *testing.T) {
+	t.Parallel()
+
+	// An array query parameter without style or explode is style form with
+	// explode in OpenAPI 3, i.e. ?ids=1&ids=2: Swagger 2.0 calls it multi.
+	spec := `{
+	"openapi": "3.0.3",
+	"info": {"title": "Example", "version": "1"},
+	"paths": {
+		"/pets": {
+			"get": {
+				"parameters": [{
+					"in": "query",
+					"name": "ids",
+					"schema": {"type": "array", "items": {"type": "integer"}}
+				}],
+				"responses": {"200": {"description": "OK"}}
+			}
+		}
+	}
+}`
+	doc3, err := openapi3.NewLoader().LoadFromData([]byte(spec))
+	require.NoError(t, err)
+
+	doc2, err := openapi2conv.FromV3(doc3)
+	require.NoError(t, err)
+	require.Equal(t, "multi", doc2.Paths["/pets"].Get.Parameters[0].CollectionFormat)
 }
