@@ -329,6 +329,9 @@ for _, path := range doc.Paths.InMatchingOrder() {
 
 ## CHANGELOG: Sub-v1 breaking API changes
 
+### v0.155.0
+* `(*openapi3.Header).Validate(..)` now validates the examples of a Header Object, as a Parameter Object already does.
+
 ### v0.154.0
 * Removed `openapi3.Ptr[T any](T) *T`, `openapi3.BoolPtr(..)`, `openapi3.Float64Ptr(..)`, `openapi3.Int64Ptr(..)` and `openapi3.Uint64Ptr(..)` now that Go 1.26 is the minimum supported version: use `new(..)` instead, e.g. `new(true)` or `new(0.0)` for a `*float64`.
 * With `openapi3.EnableSchemaFormatValidation()`, `(*openapi3.Schema).Validate(..)` now also rejects an unknown `format` on a schema without `type`, as it does for `type: string`, `number` and `integer`. A format known for any of these types is still accepted.
