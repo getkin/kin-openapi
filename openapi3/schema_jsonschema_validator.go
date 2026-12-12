@@ -403,6 +403,37 @@ func valueAt(root any, location []string) (any, bool) {
 
 // useJSONSchema2020 validates using the JSON Schema 2020-12 validator
 func (schema *Schema) useJSONSchema2020(settings *schemaValidationSettings, value any) error {
+	validator, err := schema.jsonSchema2020Validator(settings)
+	if err != nil {
+		return err
+	}
+	if validator == nil {
+		return schema.visitJSON(settings, value)
+	}
+	if err := validator.validate(settings, value); err != nil {
+		return err
+	}
+	if settings.defaultsSet == nil || !(settings.asreq || settings.asrep) {
+		return nil
+	}
+	set := validator.setDefaults(settings, value)
+	if len(set) == 0 {
+		return nil
+	}
+	// A value valid as sent stays accepted: defaults that would make it match two oneOf members,
+	// or flip a not or an if, are taken back out.
+	if validator.validate(settings, value) != nil {
+		for _, ins := range set {
+			delete(ins.into, ins.key)
+		}
+		return nil
+	}
+	settings.onceSettingDefaults.Do(settings.defaultsSet)
+	return nil
+}
+
+// jsonSchema2020Validator returns a nil validator when the built-in validator is to be used instead.
+func (schema *Schema) jsonSchema2020Validator(settings *schemaValidationSettings) (*jsonSchemaValidator, error) {
 	cache := settings.jsonSchema2020Cache
 	if cache != nil && settings.hasPerValidationFormats() {
 		// The compiled validator closes over these format validators.
@@ -410,23 +441,17 @@ func (schema *Schema) useJSONSchema2020(settings *schemaValidationSettings, valu
 	}
 	if cache != nil {
 		if cached, ok := cache.validators.Load(schema); ok {
-			if validator := cached.(*jsonSchemaValidator); validator != nil {
-				return validator.validate(settings, value)
-			}
-			return schema.visitJSON(settings, value)
+			return cached.(*jsonSchemaValidator), nil
 		}
 	}
 	validator, err := schema.compileJSONSchema2020(settings)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if cache != nil {
 		cache.validators.Store(schema, validator)
 	}
-	if validator == nil {
-		return schema.visitJSON(settings, value)
-	}
-	return validator.validate(settings, value)
+	return validator, nil
 }
 
 // compileJSONSchema2020 returns a nil validator when the built-in validator is to be used instead.

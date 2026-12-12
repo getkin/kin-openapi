@@ -329,6 +329,10 @@ for _, path := range doc.Paths.InMatchingOrder() {
 
 ## CHANGELOG: Sub-v1 breaking API changes
 
+### v0.155.0
+* In OpenAPI 3.1+ documents, a schema that the JSON Schema 2020-12 validator checks (one using a 3.1 keyword, or without `$ref` to the document's components) now sets the `default` of each absent property of a valid value when validating with `openapi3.DefaultsSet(..)` and `openapi3.VisitAsRequest()` or `openapi3.VisitAsResponse()`, as `openapi3filter` does for a request body whose media type has a body encoder or ends in `+json` (unless `SkipSettingDefaults` is set). Such request bodies used to reach the handler without their defaults; schemas left to the built-in validator already got them, as in OpenAPI 3.0, and still do.
+  Defaults are set, as for 3.0, inside the `oneOf` member and the first `anyOf` member the value matches, then `allOf`, then the `then` or `else` its `if` selects, before the properties' own, and also under `dependentSchemas`, `items`, `prefixItems`, `patternProperties` and `additionalProperties`. Members are chosen by the value as it was sent, the first `anyOf` member it matches whatever a discriminator names, and if its defaults would make a valid value invalid, none are set. Unlike in 3.0, a property present with a `null` value keeps it, as `null` may be a valid value there.
+
 ### v0.154.0
 * Removed `openapi3.Ptr[T any](T) *T`, `openapi3.BoolPtr(..)`, `openapi3.Float64Ptr(..)`, `openapi3.Int64Ptr(..)` and `openapi3.Uint64Ptr(..)` now that Go 1.26 is the minimum supported version: use `new(..)` instead, e.g. `new(true)` or `new(0.0)` for a `*float64`.
 * With `openapi3.EnableSchemaFormatValidation()`, `(*openapi3.Schema).Validate(..)` now also rejects an unknown `format` on a schema without `type`, as it does for `type: string`, `number` and `integer`. A format known for any of these types is still accepted.
