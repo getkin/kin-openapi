@@ -113,7 +113,7 @@ components:
 
 	loader.ReadFromURIFunc = (&multipleSourceLoaderExample{Sources: map[string][]byte{
 		"spec/schemas/tag": []byte(`type: string`),
-		"spec/external":    []byte(`$id: schemas/external
+		"spec/external": []byte(`$id: schemas/external
 properties:
   label: {$ref: tag}
 `),
