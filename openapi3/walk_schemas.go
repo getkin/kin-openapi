@@ -79,6 +79,8 @@ type schemaWalker struct {
 	// reach itself.
 	seenCallbacks map[*Callback]struct{}
 	revisitRefs   bool
+	// Before resolution, index the schemas as written, not their $ref targets.
+	resources *schemaResources
 }
 
 // escapeRefString escapes a single JSON Pointer reference token per RFC 6901:
@@ -264,10 +266,28 @@ func (w *schemaWalker) schemaRefs(ptr string, refs SchemaRefs) error {
 }
 
 func (w *schemaWalker) schemaRef(ptr string, sr *SchemaRef) error {
-	if sr == nil || sr.Value == nil {
+	if sr == nil {
 		return nil
 	}
 	s := sr.Value
+	if r := w.resources; r != nil {
+		if sr.Ref != "" {
+			s = sr.sibling
+		}
+		if s != nil && s.SchemaID != "" {
+			parent := r.base
+			if err := r.register(sr, s.SchemaID); err != nil {
+				return err
+			}
+			defer func() { r.base = parent }()
+		}
+		if sr.Ref != "" && r.base != nil {
+			r.bases[sr] = r.base
+		}
+	}
+	if s == nil {
+		return nil
+	}
 	if _, ok := w.seen[s]; ok {
 		// Already visited (shared $ref target or reference cycle).
 		if w.revisitRefs && sr.Ref != "" {
@@ -279,11 +299,13 @@ func (w *schemaWalker) schemaRef(ptr string, sr *SchemaRef) error {
 	}
 	w.seen[s] = struct{}{}
 
-	if err := w.fn(ptr, sr); err != nil {
-		if errors.Is(err, SkipSubtree) {
-			return nil
+	if w.fn != nil {
+		if err := w.fn(ptr, sr); err != nil {
+			if errors.Is(err, SkipSubtree) {
+				return nil
+			}
+			return err
 		}
-		return err
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(s.Properties)) {
