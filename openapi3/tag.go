@@ -87,7 +87,7 @@ func (tags Tags) Validate(ctx context.Context, opts ...ValidationOption) error {
 }
 
 // Tag is specified by the OpenAPI standard.
-// See https://spec.openapis.org/oas/v3.2.0.html#tag-object.
+// See https://github.com/OAI/OpenAPI-Specification/blob/main/versions/3.2.0.md#tag-object
 type Tag struct {
 	Extensions map[string]any `json:"-" yaml:"-"`
 	Origin     *Origin        `json:"-" yaml:"-"`

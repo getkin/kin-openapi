@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v4"
+
+	"github.com/getkin/kin-openapi/openapi3"
 )
 
 func TestOpenAPI32TagsRoundTrip(t *testing.T) {
@@ -22,7 +23,8 @@ tags:
   - name: public
     kind: nav
 `
-	doc, err := openapi3.NewLoader().LoadFromData([]byte(input))
+	loader := openapi3.NewLoader()
+	doc, err := loader.LoadFromData([]byte(input))
 	require.NoError(t, err)
 	require.NoError(t, doc.Validate(context.Background()))
 	child := doc.Tags.Get("partner")
@@ -35,7 +37,8 @@ tags:
 		t.Run(name, func(t *testing.T) {
 			data, err := marshal(doc)
 			require.NoError(t, err)
-			got, err := openapi3.NewLoader().LoadFromData(data)
+			loader := openapi3.NewLoader()
+			got, err := loader.LoadFromData(data)
 			require.NoError(t, err)
 			require.NoError(t, got.Validate(context.Background()))
 			require.Equal(t, child.Summary, got.Tags.Get("partner").Summary)
