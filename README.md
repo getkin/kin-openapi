@@ -329,6 +329,9 @@ for _, path := range doc.Paths.InMatchingOrder() {
 
 ## CHANGELOG: Sub-v1 breaking API changes
 
+### v0.155.0
+* The `date-time` string format now only accepts a leap second (second `60`) on the last minute of a UTC day, once the time offset is applied, as in `1998-12-31T23:59:60Z` or `1998-12-31T15:59:60-08:00`. A value such as `1998-12-31T12:00:60Z` or `1998-12-31T23:59:60-08:00` used to pass, and so did schema examples and defaults made of them in `(*openapi3.T).Validate(..)`.
+
 ### v0.154.0
 * Removed `openapi3.Ptr[T any](T) *T`, `openapi3.BoolPtr(..)`, `openapi3.Float64Ptr(..)`, `openapi3.Int64Ptr(..)` and `openapi3.Uint64Ptr(..)` now that Go 1.26 is the minimum supported version: use `new(..)` instead, e.g. `new(true)` or `new(0.0)` for a `*float64`.
 * With `openapi3.EnableSchemaFormatValidation()`, `(*openapi3.Schema).Validate(..)` now also rejects an unknown `format` on a schema without `type`, as it does for `type: string`, `number` and `integer`. A format known for any of these types is still accepted.
