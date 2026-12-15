@@ -329,6 +329,9 @@ for _, path := range doc.Paths.InMatchingOrder() {
 
 ## CHANGELOG: Sub-v1 breaking API changes
 
+### v0.155.0
+* An integer `format` now rejects a value outside the int64 range when validating against an OpenAPI 3.1+ schema (`openapi3.EnableJSONSchema2020()`, hence `openapi3filter` on such a document), as the built-in validator already did. `format: int64` used to accept `1e19`.
+
 ### v0.154.0
 * Removed `openapi3.Ptr[T any](T) *T`, `openapi3.BoolPtr(..)`, `openapi3.Float64Ptr(..)`, `openapi3.Int64Ptr(..)` and `openapi3.Uint64Ptr(..)` now that Go 1.26 is the minimum supported version: use `new(..)` instead, e.g. `new(true)` or `new(0.0)` for a `*float64`.
 * With `openapi3.EnableSchemaFormatValidation()`, `(*openapi3.Schema).Validate(..)` now also rejects an unknown `format` on a schema without `type`, as it does for `type: string`, `number` and `integer`. A format known for any of these types is still accepted.

@@ -249,7 +249,7 @@ func validateNumberFormat(format string, settings *schemaValidationSettings, val
 			f, ok = SchemaIntegerFormats[format]
 		}
 		if ok {
-			return f.Validate(int64(value))
+			return validateIntegerFormat(f, value)
 		}
 	}
 
