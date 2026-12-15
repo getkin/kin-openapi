@@ -1838,6 +1838,29 @@ func TestHeaderDecodeObject_RepeatedFieldLines(t *testing.T) {
 	}
 }
 
+func TestHeaderDecodeObject_TrimsOptionalWhitespace(t *testing.T) {
+	t.Parallel()
+
+	schema := objectOf("id", integerSchema, "name", stringSchema)
+	for _, tc := range []struct {
+		name  string
+		sm    *openapi3.SerializationMethod
+		lines []string
+	}{
+		{"simple", &openapi3.SerializationMethod{Style: "simple"}, []string{"id, 1, name, bar"}},
+		{"simple explode", &openapi3.SerializationMethod{Style: "simple", Explode: true}, []string{"id=1, name=bar"}},
+		{"simple repeated lines", &openapi3.SerializationMethod{Style: "simple"}, []string{"id, 1", " name, bar"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dec := &headerParamDecoder{header: http.Header{"X-Object": tc.lines}}
+			got, found, err := dec.DecodeObject("X-Object", tc.sm, schema)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.Equal(t, map[string]any{"id": int64(1), "name": "bar"}, got)
+		})
+	}
+}
+
 func TestDecodeBody(t *testing.T) {
 	t.Parallel()
 
