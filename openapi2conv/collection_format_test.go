@@ -93,7 +93,8 @@ func TestQueryCollectionFormatFromV3Default(t *testing.T) {
 		}
 	}
 }`
-	doc3, err := openapi3.NewLoader().LoadFromData([]byte(spec))
+	loader := openapi3.NewLoader()
+	doc3, err := loader.LoadFromData([]byte(spec))
 	require.NoError(t, err)
 
 	doc2, err := openapi2conv.FromV3(doc3)
