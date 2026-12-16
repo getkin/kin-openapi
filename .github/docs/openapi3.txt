@@ -4101,12 +4101,15 @@ type Tag struct {
 	Extensions map[string]any `json:"-" yaml:"-"`
 	Origin     *Origin        `json:"-" yaml:"-"`
 
+	Summary      string        `json:"summary,omitempty,case:strict" yaml:"summary,omitempty"` // OpenAPI >=3.2
+	Parent       string        `json:"parent,omitempty,case:strict" yaml:"parent,omitempty"`   // OpenAPI >=3.2
+	Kind         string        `json:"kind,omitempty,case:strict" yaml:"kind,omitempty"`       // OpenAPI >=3.2
 	Name         string        `json:"name,omitempty,case:strict" yaml:"name,omitempty"`
 	Description  string        `json:"description,omitempty,case:strict" yaml:"description,omitempty"`
 	ExternalDocs *ExternalDocs `json:"externalDocs,omitempty,case:strict" yaml:"externalDocs,omitempty"`
 }
-    Tag is specified by OpenAPI/Swagger 3.0 standard. See
-    https://github.com/OAI/OpenAPI-Specification/blob/main/versions/3.0.3.md#tag-object
+    Tag is specified by the OpenAPI standard. See
+    https://github.com/OAI/OpenAPI-Specification/blob/main/versions/3.2.0.md#tag-object
 
 func (t Tag) MarshalJSON() ([]byte, error)
     MarshalJSON returns the JSON encoding of Tag.
@@ -4137,7 +4140,7 @@ func (e *TagValidationError) Error() string
 func (e *TagValidationError) Unwrap() error
 
 type Tags []*Tag
-    Tags is specified by OpenAPI/Swagger 3.0 standard.
+    Tags contains the tag definitions for an OpenAPI document.
 
 func (tags Tags) Get(name string) *Tag
 

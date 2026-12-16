@@ -8,7 +8,7 @@ A [Go](https://go.dev) project for handling [OpenAPI](https://www.openapis.org/)
 * [OpenAPI `v2.0`](https://github.com/OAI/OpenAPI-Specification/blob/main/versions/2.0.md) (formerly known as Swagger)
 * [OpenAPI `v3.0`](https://github.com/OAI/OpenAPI-Specification/blob/main/versions/3.0.3.md)
 * [OpenAPI `v3.1`](https://github.com/OAI/OpenAPI-Specification/blob/main/versions/3.1.0.md)
-* [OpenAPI `v3.2`](https://spec.openapis.org/oas/v3.2.0.html) Partially: Media Type Object `itemSchema`, Path Item Object `query` (the HTTP `QUERY` method) and `additionalOperations` (custom HTTP methods).
+* [OpenAPI `v3.2`](https://spec.openapis.org/oas/v3.2.0.html) Partially: Media Type Object `itemSchema`; Path Item Object `query` (the HTTP `QUERY` method) and `additionalOperations` (custom HTTP methods); Tag Object `summary`, `parent`, and `kind`.
 
 Licensed under the [MIT License](./LICENSE).
 
