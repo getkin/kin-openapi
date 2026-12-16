@@ -1040,6 +1040,12 @@ func (e *HeaderAllowReservedForbidden) As(target any) bool {
 	return asValidationError(target, &e.ValidationError)
 }
 
+type HeaderExampleExamplesExclusive struct{ ValidationError }
+
+func (e *HeaderExampleExamplesExclusive) As(target any) bool {
+	return asValidationError(target, &e.ValidationError)
+}
+
 type OAuthFlowAuthorizationURLForbidden struct{ ValidationError }
 
 func (e *OAuthFlowAuthorizationURLForbidden) As(target any) bool {
@@ -1532,6 +1538,12 @@ func newHeaderAllowReservedForbidden(origin *Origin) error {
 	const msg = "header 'allowReserved' MUST NOT be used, it only applies to query parameters"
 	return newForbiddenField("allowReserved",
 		&HeaderAllowReservedForbidden{ValidationError{Message: msg}}, origin)
+}
+
+func newHeaderExampleExamplesExclusive(origin *Origin) error {
+	const msg = "header example and examples are mutually exclusive"
+	return newMutuallyExclusiveFields("example", "examples",
+		&HeaderExampleExamplesExclusive{ValidationError{Message: msg}}, origin)
 }
 
 func newOAuthFlowAuthorizationURLForbidden(origin *Origin) error {
