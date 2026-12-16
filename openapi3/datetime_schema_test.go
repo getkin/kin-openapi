@@ -125,6 +125,33 @@ func TestDateTimeLeapSecond(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestDateTimeLeapSecondNotAtEndOfDay(t *testing.T) {
+	t.Parallel()
+
+	loader := openapi3.NewLoader()
+	doc, err := loader.LoadFromData(DateTimeSpec)
+	require.NoError(t, err)
+
+	err = doc.Validate(loader.Context)
+	require.NoError(t, err)
+
+	for _, datetime := range []string{"1998-12-31T23:59:60Z", "1998-12-31t23:59:60z", "1998-12-31T23:59:60+00:00", "1998-12-31T15:59:60.123-08:00", "2017-01-01T05:29:60+05:30"} {
+		err = doc.Components.Schemas["Server"].Value.VisitJSON(map[string]any{
+			"name":     "kin-openapi",
+			"datetime": datetime,
+		})
+		require.NoError(t, err, datetime)
+	}
+
+	for _, datetime := range []string{"1998-12-31T23:58:60Z", "1998-12-31T22:59:60Z", "1998-12-31T12:00:60Z", "1998-12-31T23:59:60-08:00", "1998-12-31T23:59:60.5+01:00"} {
+		err = doc.Components.Schemas["Server"].Value.VisitJSON(map[string]any{
+			"name":     "kin-openapi",
+			"datetime": datetime,
+		})
+		require.EqualError(t, err, `Error at "/datetime": string doesn't match the format "date-time": second 60 is only allowed at 23:59 UTC`, datetime)
+	}
+}
+
 func TestDateTimeHourOutOfBounds(t *testing.T) {
 	loader := openapi3.NewLoader()
 	doc, err := loader.LoadFromData(DateTimeSpec)
