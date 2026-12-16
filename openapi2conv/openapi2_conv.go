@@ -377,29 +377,29 @@ func ToV3Parameter(components *openapi3.Components, parameter *openapi2.Paramete
 			schemaRefRef = schemaRef.Ref
 		}
 		result := &openapi3.Parameter{
-			In:          parameter.In,
-			Name:        parameter.Name,
-			Description: parameter.Description,
-			Required:    required,
-			Extensions:  stripNonExtensions(parameter.Extensions),
+			In:              parameter.In,
+			AllowEmptyValue: parameter.AllowEmptyValue,
+			Name:            parameter.Name,
+			Description:     parameter.Description,
+			Required:        required,
+			Extensions:      stripNonExtensions(parameter.Extensions),
 			Schema: ToV3SchemaRef(&openapi2.SchemaRef{Value: &openapi2.Schema{
-				Type:            parameter.Type,
-				Format:          parameter.Format,
-				Enum:            parameter.Enum,
-				Min:             parameter.Minimum,
-				Max:             parameter.Maximum,
-				ExclusiveMin:    parameter.ExclusiveMin,
-				ExclusiveMax:    parameter.ExclusiveMax,
-				MinLength:       parameter.MinLength,
-				MaxLength:       parameter.MaxLength,
-				Default:         parameter.Default,
-				Items:           parameter.Items,
-				MinItems:        parameter.MinItems,
-				MaxItems:        parameter.MaxItems,
-				Pattern:         parameter.Pattern,
-				AllowEmptyValue: parameter.AllowEmptyValue,
-				UniqueItems:     parameter.UniqueItems,
-				MultipleOf:      parameter.MultipleOf,
+				Type:         parameter.Type,
+				Format:       parameter.Format,
+				Enum:         parameter.Enum,
+				Min:          parameter.Minimum,
+				Max:          parameter.Maximum,
+				ExclusiveMin: parameter.ExclusiveMin,
+				ExclusiveMax: parameter.ExclusiveMax,
+				MinLength:    parameter.MinLength,
+				MaxLength:    parameter.MaxLength,
+				Default:      parameter.Default,
+				Items:        parameter.Items,
+				MinItems:     parameter.MinItems,
+				MaxItems:     parameter.MaxItems,
+				Pattern:      parameter.Pattern,
+				UniqueItems:  parameter.UniqueItems,
+				MultipleOf:   parameter.MultipleOf,
 			},
 				Ref: schemaRefRef,
 			}),
@@ -1410,11 +1410,12 @@ func FromV3Parameter(ref *openapi3.ParameterRef, components *openapi3.Components
 		return nil, nil
 	}
 	result := &openapi2.Parameter{
-		Description: parameter.Description,
-		In:          parameter.In,
-		Name:        parameter.Name,
-		Required:    parameter.Required,
-		Extensions:  stripNonExtensions(parameter.Extensions),
+		Description:     parameter.Description,
+		In:              parameter.In,
+		Name:            parameter.Name,
+		AllowEmptyValue: parameter.AllowEmptyValue,
+		Required:        parameter.Required,
+		Extensions:      stripNonExtensions(parameter.Extensions),
 	}
 	if schemaRef := parameter.Schema; schemaRef != nil {
 		schemaRefV2, parameterV2 := FromV3SchemaRef(schemaRef, components)
@@ -1449,7 +1450,6 @@ func FromV3Parameter(ref *openapi3.ParameterRef, components *openapi3.Components
 		result.Items = schema.Items
 		result.MinItems = schema.MinItems
 		result.MaxItems = schema.MaxItems
-		result.AllowEmptyValue = schema.AllowEmptyValue
 		result.UniqueItems = schema.UniqueItems
 		result.MultipleOf = schema.MultipleOf
 		if parameter.In == openapi3.ParameterInQuery && result.Type.Is("array") {
@@ -1483,7 +1483,6 @@ func fromV3BinaryParameter(result *openapi2.Parameter, schemaRef *openapi3.Schem
 	result.MaxLength = schema.MaxLength
 	result.Pattern = schema.Pattern
 	result.Default = schema.Default
-	result.AllowEmptyValue = schema.AllowEmptyValue
 	return result
 }
 
