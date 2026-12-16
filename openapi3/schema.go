@@ -62,8 +62,10 @@ func (s SchemaRefs) JSONLookup(token string) (any, error) {
 	}
 
 	ref := s[i]
-
-	if ref == nil || ref.Ref != "" {
+	if ref == nil {
+		return nil, nil
+	}
+	if ref.Ref != "" {
 		return &Ref{Ref: ref.Ref}, nil
 	}
 	return ref.Value, nil
