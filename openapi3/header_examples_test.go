@@ -29,9 +29,6 @@ paths:
 	return loader.LoadFromData([]byte(spec))
 }
 
-// The Header Object states both example rules itself, under "Fixed Fields for
-// use with schema", and 3.0.4 and 3.1.1 word them identically. Parameter and
-// Media Type already apply them; a header used to escape both.
 func TestHeaderExampleAndExamplesAreExclusive(t *testing.T) {
 	t.Parallel()
 
@@ -107,8 +104,6 @@ func TestHeaderExampleMustMatchItsSchema(t *testing.T) {
 	})
 }
 
-// Over-rejecting would be the worse bug of the two, so pin what must keep
-// validating.
 func TestHeaderExamplesThatRemainValid(t *testing.T) {
 	t.Parallel()
 
