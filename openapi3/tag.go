@@ -63,8 +63,7 @@ func (tags Tags) Validate(ctx context.Context, opts ...ValidationOption) error {
 			for v := tag; v.Parent != ""; {
 				if start, ok := visited[v.Name]; ok {
 					if start == tag {
-						err := &TagValidationError{Name: v.Name, Cause: fmt.Errorf("circular tag parent reference to %q", v.Name)}
-						if err := me.emit(err); err != nil {
+						if err := me.emit(&TagValidationError{Name: v.Name, Cause: fmt.Errorf("circular tag parent reference to %q", v.Name)}); err != nil {
 							return err
 						}
 					}
@@ -73,8 +72,7 @@ func (tags Tags) Validate(ctx context.Context, opts ...ValidationOption) error {
 				visited[v.Name] = tag
 				parent, ok := seen[v.Parent]
 				if !ok {
-					err := &TagValidationError{Name: v.Name, Cause: fmt.Errorf("parent tag %q does not exist", v.Parent)}
-					if err := me.emit(err); err != nil {
+					if err := me.emit(&TagValidationError{Name: v.Name, Cause: fmt.Errorf("parent tag %q does not exist", v.Parent)}); err != nil {
 						return err
 					}
 					break
