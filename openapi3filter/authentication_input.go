@@ -11,6 +11,22 @@ type AuthenticationInput struct {
 	SecuritySchemeName     string
 	SecurityScheme         *openapi3.SecurityScheme
 	Scopes                 []string
+	onValid                func()
+}
+
+// OnValid registers fn to be called once every security scheme in the
+// security requirement containing this scheme has been validated. For
+// example, given:
+//
+//	security:
+//	  - ClientId: []
+//	    ClientSecret: []
+//
+// fn is called only if both ClientId and ClientSecret pass. Callbacks run
+// in scheme-name order, after the request body has been restored. Calling
+// OnValid again replaces the previously registered fn.
+func (input *AuthenticationInput) OnValid(fn func()) {
+	input.onValid = fn
 }
 
 func (input *AuthenticationInput) NewError(err error) error {

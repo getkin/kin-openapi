@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/getkin/kin-openapi/openapi3"
-	legacyrouter "github.com/getkin/kin-openapi/routers/legacy"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
 )
 
 func TestValidationWithDiscriminatorSelection(t *testing.T) {
@@ -82,7 +82,10 @@ components:
 	doc, err := loader.LoadFromData([]byte(spec))
 	require.NoError(t, err)
 
-	router, err := legacyrouter.NewRouter(doc)
+	err = doc.Validate(loader.Context)
+	require.NoError(t, err)
+
+	router, err := gorillamux.NewRouter(doc)
 	require.NoError(t, err)
 
 	body := bytes.NewReader([]byte(`{"discr": "objA", "base64": "S25vY2sgS25vY2ssIE5lbyAuLi4="}`))

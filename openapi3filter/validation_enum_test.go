@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/getkin/kin-openapi/openapi3"
-	legacyrouter "github.com/getkin/kin-openapi/routers/legacy"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
 )
 
 func TestValidationWithIntegerEnum(t *testing.T) {
@@ -48,7 +48,10 @@ paths:
 		doc, err := loader.LoadFromData([]byte(spec))
 		require.NoError(t, err)
 
-		router, err := legacyrouter.NewRouter(doc)
+		err = doc.Validate(loader.Context)
+		require.NoError(t, err)
+
+		router, err := gorillamux.NewRouter(doc)
 		require.NoError(t, err)
 
 		tests := []struct {
@@ -124,7 +127,10 @@ paths:
 		doc, err := loader.LoadFromData([]byte(spec))
 		require.NoError(t, err)
 
-		router, err := legacyrouter.NewRouter(doc)
+		err = doc.Validate(loader.Context)
+		require.NoError(t, err)
+
+		router, err := gorillamux.NewRouter(doc)
 		require.NoError(t, err)
 
 		tests := []struct {
@@ -197,7 +203,10 @@ paths:
 	doc, err := loader.LoadFromData([]byte(spec))
 	require.NoError(t, err)
 
-	router, err := legacyrouter.NewRouter(doc)
+	err = doc.Validate(loader.Context)
+	require.NoError(t, err)
+
+	router, err := gorillamux.NewRouter(doc)
 	require.NoError(t, err)
 
 	tests := []struct {

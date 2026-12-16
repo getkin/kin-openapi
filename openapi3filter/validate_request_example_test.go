@@ -112,3 +112,122 @@ paths:
 	// ok
 	// username is required
 }
+
+func ExampleAuthenticationInput_OnValid() {
+	const spec = `
+openapi: 3.0.0
+info:
+  title: "Validator"
+  version: 0.0.1
+components:
+  securitySchemes:
+    ClientID:
+      type: apiKey
+      in: header
+      name: X-Client-ID
+    ClientSecret:
+      type: apiKey
+      in: header
+      name: X-Client-Secret
+
+paths:
+  /secret:
+    post:
+      security:
+        - ClientID: []
+          ClientSecret: []
+      responses:
+        "200":
+          description: Ok
+        "401":
+          description: Unauthorized
+`
+
+	type (
+		clientCredentialsKey struct{}
+		clientCredentials    struct {
+			ClientID     string
+			ClientSecret string
+		}
+	)
+	errForbidden := errors.New("permission denied")
+
+	authenticationFunc := func(ctx context.Context, ai *openapi3filter.AuthenticationInput) error {
+		value := ai.RequestValidationInput.Request.Header.Get(ai.SecurityScheme.Name)
+		cc := ctx.Value(clientCredentialsKey{}).(*clientCredentials)
+		switch ai.SecuritySchemeName {
+		case "ClientID":
+			ai.OnValid(func() {
+				cc.ClientID = value
+			})
+		case "ClientSecret":
+			ai.OnValid(func() {
+				cc.ClientSecret = value
+			})
+		default:
+			return fmt.Errorf("%w: %s", errors.ErrUnsupported, ai.SecuritySchemeName)
+		}
+
+		if value == "" {
+			return errForbidden
+		}
+
+		return nil
+	}
+
+	loader := openapi3.NewLoader()
+	doc, err := loader.LoadFromData([]byte(spec))
+	if err != nil {
+		log.Fatal(err)
+	}
+	router, _ := gorillamux.NewRouter(doc)
+
+	validateRequest := func(req *http.Request) {
+		route, pathParams, _ := router.FindRoute(req)
+
+		validationInput := &openapi3filter.RequestValidationInput{
+			Request:    req,
+			PathParams: pathParams,
+			Route:      route,
+			Options: &openapi3filter.Options{
+				AuthenticationFunc: authenticationFunc,
+			},
+		}
+		err := openapi3filter.ValidateRequest(req.Context(), validationInput)
+		switch {
+		case errors.Is(err, errForbidden):
+			fmt.Println("empty or missing token")
+			fmt.Println(req.Context().Value(clientCredentialsKey{}).(*clientCredentials))
+		case err == nil:
+			fmt.Println("ok")
+			fmt.Println(req.Context().Value(clientCredentialsKey{}).(*clientCredentials))
+		default:
+			log.Fatal(err)
+		}
+	}
+
+	ctx1 := context.WithValue(context.Background(), clientCredentialsKey{}, new(clientCredentials))
+	req1, _ := http.NewRequestWithContext(ctx1, http.MethodPost, "/secret", nil)
+	req1.Header.Set("X-Client-ID", "id")
+
+	ctx2 := context.WithValue(context.Background(), clientCredentialsKey{}, new(clientCredentials))
+	req2, _ := http.NewRequestWithContext(ctx2, http.MethodPost, "/secret", nil)
+	req2.Header.Set("X-Client-Secret", "secret")
+
+	ctx3 := context.WithValue(context.Background(), clientCredentialsKey{}, new(clientCredentials))
+	req3, _ := http.NewRequestWithContext(ctx3, http.MethodPost, "/secret", nil)
+	req3.Header.Set("X-Client-ID", "id")
+	req3.Header.Set("X-Client-Secret", "secret")
+
+	validateRequest(req1)
+	validateRequest(req2)
+	validateRequest(req3)
+
+	// Output:
+	// empty or missing token
+	// &{ }
+	// empty or missing token
+	// &{ }
+	// ok
+	// &{id secret}
+}

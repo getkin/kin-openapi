@@ -1,4 +1,4 @@
-package legacy_test
+package openapi3filter_test
 
 import (
 	"bytes"
@@ -9,7 +9,7 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
-	legacyrouter "github.com/getkin/kin-openapi/routers/legacy"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
 )
 
 func TestIssue444(t *testing.T) {
@@ -37,7 +37,9 @@ paths:
                 type: string
 `))
 	require.NoError(t, err)
-	router, err := legacyrouter.NewRouter(oas)
+	err = oas.Validate(t.Context())
+	require.NoError(t, err)
+	router, err := gorillamux.NewRouter(oas)
 	require.NoError(t, err)
 
 	r := httptest.NewRequest("POST", "/path", bytes.NewReader([]byte(`

@@ -852,7 +852,11 @@ func (d *headerParamDecoder) DecodeObject(param string, sm *openapi3.Serializati
 		// HTTP request does not contain a corresponding header.
 		return nil, ok, nil
 	}
-	props, err := propsFromString(strings.Join(raw, ","), ",", valueDelim)
+	parts := strings.Split(strings.Join(raw, ","), ",")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	props, err := propsFromString(strings.Join(parts, ","), ",", valueDelim)
 	if err != nil {
 		return nil, ok, err
 	}

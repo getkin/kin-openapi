@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/getkin/kin-openapi/openapi3"
-	legacyrouter "github.com/getkin/kin-openapi/routers/legacy"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
 )
 
 type ExampleRequest struct {
@@ -161,7 +161,7 @@ func TestFilter(t *testing.T) {
 
 	err := doc.Validate(t.Context())
 	require.NoError(t, err)
-	router, err := legacyrouter.NewRouter(doc)
+	router, err := gorillamux.NewRouter(doc)
 	require.NoError(t, err)
 
 	expectWithDecoder := func(req ExampleRequest, resp ExampleResponse, decoder ContentParameterDecoder) error {
@@ -652,7 +652,7 @@ func TestRootSecurityRequirementsAreUsedIfNotProvidedAtTheOperationLevel(t *test
 
 	err := doc.Validate(t.Context())
 	require.NoError(t, err)
-	router, err := legacyrouter.NewRouter(doc)
+	router, err := gorillamux.NewRouter(doc)
 	require.NoError(t, err)
 
 	// Test each case
@@ -779,7 +779,7 @@ func TestAnySecurityRequirementMet(t *testing.T) {
 
 	err := doc.Validate(t.Context())
 	require.NoError(t, err)
-	router, err := legacyrouter.NewRouter(&doc)
+	router, err := gorillamux.NewRouter(&doc)
 	require.NoError(t, err)
 
 	// Create the authentication function
@@ -883,7 +883,7 @@ func TestAllSchemesMet(t *testing.T) {
 
 	err := doc.Validate(t.Context())
 	require.NoError(t, err)
-	router, err := legacyrouter.NewRouter(&doc)
+	router, err := gorillamux.NewRouter(&doc)
 	require.NoError(t, err)
 
 	// Create the authentication function

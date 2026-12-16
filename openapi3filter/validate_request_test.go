@@ -16,7 +16,6 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/routers"
 	"github.com/getkin/kin-openapi/routers/gorillamux"
-	legacyrouter "github.com/getkin/kin-openapi/routers/legacy"
 )
 
 func setupTestRouter(t *testing.T, spec string) routers.Router {
@@ -462,7 +461,7 @@ func TestValidateQueryParams(t *testing.T) {
 			doc.AddOperation("/test", http.MethodGet, op)
 			err := doc.Validate(t.Context())
 			require.NoError(t, err)
-			router, err := legacyrouter.NewRouter(doc)
+			router, err := gorillamux.NewRouter(doc)
 			require.NoError(t, err)
 
 			req, err := http.NewRequest(http.MethodGet, "http://test.org/test?"+tc.query, nil)

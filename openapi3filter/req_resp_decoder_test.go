@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/getkin/kin-openapi/openapi3"
-	legacyrouter "github.com/getkin/kin-openapi/routers/legacy"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
 )
 
 var (
@@ -1790,7 +1790,7 @@ func TestDecodeParameter(t *testing.T) {
 					doc.AddOperation(path, http.MethodGet, op)
 					err = doc.Validate(t.Context())
 					require.NoError(t, err)
-					router, err := legacyrouter.NewRouter(doc)
+					router, err := gorillamux.NewRouter(doc)
 					require.NoError(t, err)
 
 					route, pathParams, err := router.FindRoute(req)
@@ -1834,6 +1834,29 @@ func TestHeaderDecodeObject_RepeatedFieldLines(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, found)
 			require.Equal(t, map[string]any{"id": "foo", "name": "bar"}, got)
+		})
+	}
+}
+
+func TestHeaderDecodeObject_TrimsOptionalWhitespace(t *testing.T) {
+	t.Parallel()
+
+	schema := objectOf("id", integerSchema, "name", stringSchema)
+	for _, tc := range []struct {
+		name  string
+		sm    *openapi3.SerializationMethod
+		lines []string
+	}{
+		{"simple", &openapi3.SerializationMethod{Style: "simple"}, []string{"id, 1, name, bar"}},
+		{"simple explode", &openapi3.SerializationMethod{Style: "simple", Explode: true}, []string{"id=1, name=bar"}},
+		{"simple repeated lines", &openapi3.SerializationMethod{Style: "simple"}, []string{"id, 1", " name, bar"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dec := &headerParamDecoder{header: http.Header{"X-Object": tc.lines}}
+			got, found, err := dec.DecodeObject("X-Object", tc.sm, schema)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.Equal(t, map[string]any{"id": int64(1), "name": "bar"}, got)
 		})
 	}
 }

@@ -8,7 +8,7 @@ A [Go](https://go.dev) project for handling [OpenAPI](https://www.openapis.org/)
 * [OpenAPI `v2.0`](https://github.com/OAI/OpenAPI-Specification/blob/main/versions/2.0.md) (formerly known as Swagger)
 * [OpenAPI `v3.0`](https://github.com/OAI/OpenAPI-Specification/blob/main/versions/3.0.3.md)
 * [OpenAPI `v3.1`](https://github.com/OAI/OpenAPI-Specification/blob/main/versions/3.1.0.md)
-* [OpenAPI `v3.2`](https://spec.openapis.org/oas/v3.2.0.html) Partially: Media Type Object `itemSchema`, Path Item Object `query` (the HTTP `QUERY` method) and `additionalOperations` (custom HTTP methods).
+* [OpenAPI `v3.2`](https://spec.openapis.org/oas/v3.2.0.html) Partially: Media Type Object `itemSchema`; Path Item Object `query` (the HTTP `QUERY` method) and `additionalOperations` (custom HTTP methods); Tag Object `summary`, `parent`, and `kind`.
 
 Licensed under the [MIT License](./LICENSE).
 
@@ -332,6 +332,10 @@ for _, path := range doc.Paths.InMatchingOrder() {
 ### v0.155.0
 * In OpenAPI 3.1+ documents, a schema that the JSON Schema 2020-12 validator checks (one using a 3.1 keyword, or without `$ref` to the document's components) now sets the `default` of each absent property of a valid value when validating with `openapi3.DefaultsSet(..)` and `openapi3.VisitAsRequest()` or `openapi3.VisitAsResponse()`, as `openapi3filter` does for a request body whose media type has a body encoder or ends in `+json` (unless `SkipSettingDefaults` is set). Such request bodies used to reach the handler without their defaults; schemas left to the built-in validator already got them, as in OpenAPI 3.0, and still do.
   Defaults are set, as for 3.0, inside the `oneOf` member and the first `anyOf` member the value matches, then `allOf`, then the `then` or `else` its `if` selects, before the properties' own, and also under `dependentSchemas`, `items`, `prefixItems`, `patternProperties` and `additionalProperties`. Members are chosen by the value as it was sent, the first `anyOf` member it matches whatever a discriminator names, and if its defaults would make a valid value invalid, none are set. Unlike in 3.0, a property present with a `null` value keeps it, as `null` may be a valid value there.
+* An integer `format` now rejects a value outside the int64 range when validating against an OpenAPI 3.1+ schema (`openapi3.EnableJSONSchema2020()`, hence `openapi3filter` on such a document), as the built-in validator already did. `format: int64` used to accept `1e19`.
+* The `date-time` string format now only accepts a leap second (second `60`) on the last minute of a UTC day, once the time offset is applied, as in `1998-12-31T23:59:60Z` or `1998-12-31T15:59:60-08:00`. A value such as `1998-12-31T12:00:60Z` or `1998-12-31T23:59:60-08:00` used to pass, and so did schema examples and defaults made of them in `(*openapi3.T).Validate(..)`.
+* `(*openapi3.Header).Validate(..)` now validates the examples of a Header Object, as a Parameter Object already does.
+* With `openapi3.DisableExamplesValidation()`, `(*openapi3.Parameter).Validate(..)` now still reports a Parameter Object's unknown fields. A parameter that has a `schema` used to skip that check altogether under this option, unlike one that has `content` and unlike a Media Type Object.
 
 ### v0.154.0
 * Removed `openapi3.Ptr[T any](T) *T`, `openapi3.BoolPtr(..)`, `openapi3.Float64Ptr(..)`, `openapi3.Int64Ptr(..)` and `openapi3.Uint64Ptr(..)` now that Go 1.26 is the minimum supported version: use `new(..)` instead, e.g. `new(true)` or `new(0.0)` for a `*float64`.

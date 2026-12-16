@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"net/http"
 	"net/url"
@@ -376,29 +377,29 @@ func ToV3Parameter(components *openapi3.Components, parameter *openapi2.Paramete
 			schemaRefRef = schemaRef.Ref
 		}
 		result := &openapi3.Parameter{
-			In:          parameter.In,
-			Name:        parameter.Name,
-			Description: parameter.Description,
-			Required:    required,
-			Extensions:  stripNonExtensions(parameter.Extensions),
+			In:              parameter.In,
+			AllowEmptyValue: parameter.AllowEmptyValue,
+			Name:            parameter.Name,
+			Description:     parameter.Description,
+			Required:        required,
+			Extensions:      stripNonExtensions(parameter.Extensions),
 			Schema: ToV3SchemaRef(&openapi2.SchemaRef{Value: &openapi2.Schema{
-				Type:            parameter.Type,
-				Format:          parameter.Format,
-				Enum:            parameter.Enum,
-				Min:             parameter.Minimum,
-				Max:             parameter.Maximum,
-				ExclusiveMin:    parameter.ExclusiveMin,
-				ExclusiveMax:    parameter.ExclusiveMax,
-				MinLength:       parameter.MinLength,
-				MaxLength:       parameter.MaxLength,
-				Default:         parameter.Default,
-				Items:           parameter.Items,
-				MinItems:        parameter.MinItems,
-				MaxItems:        parameter.MaxItems,
-				Pattern:         parameter.Pattern,
-				AllowEmptyValue: parameter.AllowEmptyValue,
-				UniqueItems:     parameter.UniqueItems,
-				MultipleOf:      parameter.MultipleOf,
+				Type:         parameter.Type,
+				Format:       parameter.Format,
+				Enum:         parameter.Enum,
+				Min:          parameter.Minimum,
+				Max:          parameter.Maximum,
+				ExclusiveMin: parameter.ExclusiveMin,
+				ExclusiveMax: parameter.ExclusiveMax,
+				MinLength:    parameter.MinLength,
+				MaxLength:    parameter.MaxLength,
+				Default:      parameter.Default,
+				Items:        parameter.Items,
+				MinItems:     parameter.MinItems,
+				MaxItems:     parameter.MaxItems,
+				Pattern:      parameter.Pattern,
+				UniqueItems:  parameter.UniqueItems,
+				MultipleOf:   parameter.MultipleOf,
 			},
 				Ref: schemaRefRef,
 			}),
@@ -411,10 +412,11 @@ func ToV3Parameter(components *openapi3.Components, parameter *openapi2.Paramete
 }
 
 // toV3QueryStyle maps a query parameter's collectionFormat to the equivalent style and explode.
+// A missing collectionFormat is csv, its default in Swagger 2.0.
 // tsv has no OpenAPI 3 equivalent.
 func toV3QueryStyle(collectionFormat string) (string, *bool) {
 	switch collectionFormat {
-	case "csv":
+	case "", "csv":
 		return openapi3.SerializationForm, new(false)
 	case "ssv":
 		return openapi3.SerializationSpaceDelimited, new(false)
@@ -669,35 +671,72 @@ func ToV3SchemaRef(schema *openapi2.SchemaRef) *openapi3.SchemaRef {
 }
 
 func toV3AdditionalProperties(from openapi3.AdditionalProperties) openapi3.AdditionalProperties {
+	return convertAdditionalPropertiesRefs(from, ToV3Ref, false)
+}
+
+func fromV3AdditionalProperties(from openapi3.AdditionalProperties) openapi3.AdditionalProperties {
+	return convertAdditionalPropertiesRefs(from, FromV3Ref, true)
+}
+
+// convertAdditionalPropertiesRefs returns a copy of from in which every
+// reference, however deeply nested, is rewritten by convert. The schema of
+// additionalProperties is of the same type in both versions, so its references
+// are all there is to convert. When stripV3Only is set, the anyOf, oneOf and
+// not keywords are dropped at every level: OpenAPI 2.0 does not allow them,
+// they were only introduced in OpenAPI 3.
+func convertAdditionalPropertiesRefs(from openapi3.AdditionalProperties, convert func(string) string, stripV3Only bool) openapi3.AdditionalProperties {
 	return openapi3.AdditionalProperties{
 		Has:    from.Has,
-		Schema: convertRefsInV3SchemaRef(from.Schema),
+		Schema: convertRefsInV3SchemaRef(from.Schema, convert, stripV3Only),
 	}
 }
 
-func convertRefsInV3SchemaRef(from *openapi3.SchemaRef) *openapi3.SchemaRef {
+func convertRefsInV3SchemaRef(from *openapi3.SchemaRef, convert func(string) string, stripV3Only bool) *openapi3.SchemaRef {
 	if from == nil {
 		return nil
 	}
 	to := *from
-	to.Ref = ToV3Ref(to.Ref)
+	if to.Ref != "" {
+		// The target is converted where it is defined. Walking into it
+		// would never end on a recursive schema.
+		to.Ref = convert(to.Ref)
+		return &to
+	}
 	if to.Value != nil {
 		v := *from.Value
 		to.Value = &v
-		if to.Value.Items != nil {
-			to.Value.Items.Ref = ToV3Ref(to.Value.Items.Ref)
+		v.Items = convertRefsInV3SchemaRef(v.Items, convert, stripV3Only)
+		if stripV3Only {
+			v.Not = nil
+			v.AnyOf = nil
+			v.OneOf = nil
+		} else {
+			v.Not = convertRefsInV3SchemaRef(v.Not, convert, stripV3Only)
+			v.AnyOf = convertRefsInV3SchemaRefs(v.AnyOf, convert, stripV3Only)
+			v.OneOf = convertRefsInV3SchemaRefs(v.OneOf, convert, stripV3Only)
 		}
-		to.Value.AdditionalProperties = toV3AdditionalProperties(to.Value.AdditionalProperties)
-
-		if len(to.Value.AllOf) > 0 {
-			allOf := make(openapi3.SchemaRefs, len(to.Value.AllOf))
-			for i, schemaRef := range to.Value.AllOf {
-				allOf[i] = convertRefsInV3SchemaRef(schemaRef)
+		v.AllOf = convertRefsInV3SchemaRefs(v.AllOf, convert, stripV3Only)
+		if v.Properties != nil {
+			properties := make(openapi3.Schemas, len(v.Properties))
+			for name, property := range v.Properties {
+				properties[name] = convertRefsInV3SchemaRef(property, convert, stripV3Only)
 			}
-			to.Value.AllOf = allOf
+			v.Properties = properties
 		}
+		v.AdditionalProperties = convertAdditionalPropertiesRefs(v.AdditionalProperties, convert, stripV3Only)
 	}
 	return &to
+}
+
+func convertRefsInV3SchemaRefs(from openapi3.SchemaRefs, convert func(string) string, stripV3Only bool) openapi3.SchemaRefs {
+	if from == nil {
+		return nil
+	}
+	to := make(openapi3.SchemaRefs, len(from))
+	for i, schemaRef := range from {
+		to[i] = convertRefsInV3SchemaRef(schemaRef, convert, stripV3Only)
+	}
+	return to
 }
 
 var ref2To3 = map[string]string{
@@ -1085,7 +1124,7 @@ func FromV3SchemaRef(schema *openapi3.SchemaRef, components *openapi3.Components
 		MaxProps:             schema.Value.MaxProps,
 		Properties:           make(openapi2.Schemas),
 		AllOf:                make(openapi2.SchemaRefs, len(schema.Value.AllOf)),
-		AdditionalProperties: schema.Value.AdditionalProperties,
+		AdditionalProperties: fromV3AdditionalProperties(schema.Value.AdditionalProperties),
 	}
 
 	if v := schema.Value.Items; v != nil {
@@ -1302,7 +1341,8 @@ func FromV3Operation(doc3 *openapi3.T, operation *openapi3.Operation) (*openapi2
 	slices.SortFunc(result.Parameters, compareParameters)
 
 	if responses := operation.Responses; responses != nil {
-		resultResponses, err := FromV3Responses(responses.Map(), doc3.Components)
+		v3Responses := responses.Map()
+		resultResponses, err := FromV3Responses(v3Responses, doc3.Components)
 		if err != nil {
 			return nil, err
 		}
@@ -1311,8 +1351,75 @@ func FromV3Operation(doc3 *openapi3.T, operation *openapi3.Operation) (*openapi2
 		for k, response := range resultResponses {
 			result.Responses.Set(k, response)
 		}
+		result.Produces = fromV3ResponseExampleProduces(v3Responses, doc3.Components)
 	}
 	return result, nil
+}
+
+func fromV3ResponseExampleProduces(responses map[string]*openapi3.ResponseRef, components *openapi3.Components) []string {
+	var mediaTypes map[string]struct{}
+	hasJSONSchema := false
+	for _, ref := range responses {
+		response := responseValueForExamples(ref, components)
+		if response == nil {
+			continue
+		}
+		if json := response.Content["application/json"]; json != nil && json.Schema != nil {
+			hasJSONSchema = true
+		}
+		for mime := range directResponseExamples(response.Content) {
+			if mediaTypes == nil {
+				mediaTypes = make(map[string]struct{})
+			}
+			mediaTypes[mime] = struct{}{}
+		}
+	}
+	// Adding produces for examples must not drop the default JSON MIME type
+	// used by a schema. Leave schema-only operations unchanged.
+	if mediaTypes != nil && hasJSONSchema {
+		mediaTypes["application/json"] = struct{}{}
+	}
+	return slices.Sorted(maps.Keys(mediaTypes))
+}
+
+// directResponseExamples visits only examples that Swagger can represent
+// without choosing an arbitrary member of a named OpenAPI 3 example set.
+func directResponseExamples(content openapi3.Content) iter.Seq2[string, any] {
+	return func(yield func(string, any) bool) {
+		for mime, mediaType := range content {
+			if mediaType != nil && mediaType.Example != nil && !yield(mime, mediaType.Example) {
+				return
+			}
+		}
+	}
+}
+
+func responseValueForExamples(ref *openapi3.ResponseRef, components *openapi3.Components) *openapi3.Response {
+	// Document generators can pass unresolved local component references.
+	// A chain cannot visit more distinct entries than there are components.
+	if ref == nil {
+		return nil
+	}
+	if ref.Value != nil {
+		return ref.Value
+	}
+	if components == nil {
+		return nil
+	}
+	for remaining := len(components.Responses); remaining > 0; remaining-- {
+		name, local := strings.CutPrefix(ref.Ref, "#/components/responses/")
+		if !local {
+			return nil
+		}
+		ref = components.Responses[name]
+		if ref == nil {
+			return nil
+		}
+		if ref.Value != nil {
+			return ref.Value
+		}
+	}
+	return nil
 }
 
 func FromV3RequestBody(name string, requestBodyRef *openapi3.RequestBodyRef, mediaType *openapi3.MediaType, components *openapi3.Components) (*openapi2.Parameter, error) {
@@ -1341,11 +1448,12 @@ func FromV3Parameter(ref *openapi3.ParameterRef, components *openapi3.Components
 		return nil, nil
 	}
 	result := &openapi2.Parameter{
-		Description: parameter.Description,
-		In:          parameter.In,
-		Name:        parameter.Name,
-		Required:    parameter.Required,
-		Extensions:  stripNonExtensions(parameter.Extensions),
+		Description:     parameter.Description,
+		In:              parameter.In,
+		Name:            parameter.Name,
+		AllowEmptyValue: parameter.AllowEmptyValue,
+		Required:        parameter.Required,
+		Extensions:      stripNonExtensions(parameter.Extensions),
 	}
 	if schemaRef := parameter.Schema; schemaRef != nil {
 		schemaRefV2, parameterV2 := FromV3SchemaRef(schemaRef, components)
@@ -1380,7 +1488,6 @@ func FromV3Parameter(ref *openapi3.ParameterRef, components *openapi3.Components
 		result.Items = schema.Items
 		result.MinItems = schema.MinItems
 		result.MaxItems = schema.MaxItems
-		result.AllowEmptyValue = schema.AllowEmptyValue
 		result.UniqueItems = schema.UniqueItems
 		result.MultipleOf = schema.MultipleOf
 		if parameter.In == openapi3.ParameterInQuery && result.Type.Is("array") {
@@ -1414,15 +1521,13 @@ func fromV3BinaryParameter(result *openapi2.Parameter, schemaRef *openapi3.Schem
 	result.MaxLength = schema.MaxLength
 	result.Pattern = schema.Pattern
 	result.Default = schema.Default
-	result.AllowEmptyValue = schema.AllowEmptyValue
 	return result
 }
 
-// fromV3QueryStyle maps a query parameter's explicit style and explode to the equivalent collectionFormat.
+// fromV3QueryStyle maps a query parameter's style and explode to the equivalent collectionFormat.
+// Without them the parameter is style form with explode, the OpenAPI 3 default: that is multi,
+// as no collectionFormat would mean csv in Swagger 2.0.
 func fromV3QueryStyle(parameter *openapi3.Parameter) string {
-	if parameter.Style == "" && parameter.Explode == nil {
-		return ""
-	}
 	sm, err := parameter.SerializationMethod()
 	if err != nil {
 		return ""
@@ -1473,6 +1578,12 @@ func FromV3Response(ref *openapi3.ResponseRef, components *openapi3.Components) 
 		if ct := content["application/json"]; ct != nil {
 			result.Schema, _ = FromV3SchemaRef(ct.Schema, components)
 		}
+	}
+	for mime, example := range directResponseExamples(response.Content) {
+		if result.Examples == nil {
+			result.Examples = make(map[string]any)
+		}
+		result.Examples[mime] = example
 	}
 	if headers := response.Headers; len(headers) > 0 {
 		var err error

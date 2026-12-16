@@ -530,6 +530,7 @@ func validateSecurityRequirement(ctx context.Context, input *RequestValidationIn
 	}
 
 	// For each scheme for the requirement
+	var onValids []func()
 	for _, name := range names {
 		var securityScheme *openapi3.SecurityScheme
 		if securitySchemes != nil {
@@ -564,13 +565,18 @@ func validateSecurityRequirement(ctx context.Context, input *RequestValidationIn
 			}
 		}
 
-		if err := f(ctx, &AuthenticationInput{
+		authInput := &AuthenticationInput{
 			RequestValidationInput: input,
 			SecuritySchemeName:     name,
 			SecurityScheme:         securityScheme,
 			Scopes:                 scopes,
-		}); err != nil {
+		}
+		if err := f(ctx, authInput); err != nil {
 			return err
+		}
+
+		if authInput.onValid != nil {
+			onValids = append(onValids, authInput.onValid)
 		}
 	}
 
@@ -591,6 +597,10 @@ func validateSecurityRequirement(ctx context.Context, input *RequestValidationIn
 			}
 			input.Request.Body, _ = input.Request.GetBody() // no error return
 		}
+	}
+
+	for _, fn := range onValids {
+		fn()
 	}
 	return nil
 }
