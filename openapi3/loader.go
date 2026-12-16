@@ -66,6 +66,11 @@ type Loader struct {
 
 	visitedDocuments map[string]*T
 
+	// singleElementCache reuses the decoded and resolved target of a whole-file
+	// $ref (one without a '#' fragment) within a top-level resolution, mirroring
+	// how visitedDocuments reuses files behind fragment $refs.
+	singleElementCache map[singleElementKey]cachedSingleElement
+
 	// originTrees retains a loaded document's parsed node tree, keyed by the
 	// document itself so insert and lookup cannot disagree. Populated only for
 	// the documents rememberOriginTree keeps, which is the condition described
@@ -92,11 +97,23 @@ func NewLoader() *Loader {
 	}
 }
 
+type singleElementKey struct {
+	kind string
+	doc  *T
+	uri  string
+}
+
+type cachedSingleElement struct {
+	value   any
+	refPath *url.URL
+}
+
 func (loader *Loader) resetVisitedPathItemRefs() {
 	loader.visitedPathItemRefs = make(map[string]struct{})
 	loader.visitedRefs = make(map[string]struct{})
 	loader.visitedPath = nil
 	loader.backtrack = make(map[string][]func(value any))
+	loader.singleElementCache = make(map[singleElementKey]cachedSingleElement)
 }
 
 // LoadFromURI loads a spec from a remote URL
@@ -141,7 +158,7 @@ func (loader *Loader) allowsExternalRefs(ref string) error {
 	return nil
 }
 
-func (loader *Loader) loadSingleElementFromURI(ref string, rootPath *url.URL, element any) (*url.URL, error) {
+func (loader *Loader) resolveSingleElementURI(ref string, rootPath *url.URL) (*url.URL, error) {
 	// IsExternalRefsAllowed is enforced here only when no custom ReadFromURIFunc
 	// is installed; otherwise the custom func owns the access policy (see the
 	// SECURITY note on the ReadFromURIFunc field).
@@ -159,6 +176,10 @@ func (loader *Loader) loadSingleElementFromURI(ref string, rootPath *url.URL, el
 		return nil, fmt.Errorf("unexpected ref fragment %q", frag)
 	}
 
+	return resolvedPath, nil
+}
+
+func (loader *Loader) unmarshalSingleElementFromURI(resolvedPath *url.URL, element any) ([]byte, error) {
 	data, err := loader.readURL(resolvedPath)
 	if err != nil {
 		return nil, err
@@ -167,7 +188,124 @@ func (loader *Loader) loadSingleElementFromURI(ref string, rootPath *url.URL, el
 		return nil, err
 	}
 
-	return resolvedPath, nil
+	return data, nil
+}
+
+func (loader *Loader) lookupSingleElement(key singleElementKey) (cachedSingleElement, bool) {
+	cached, ok := loader.singleElementCache[key]
+	return cached, ok
+}
+
+func (loader *Loader) storeSingleElement(key singleElementKey, value any, refPath *url.URL) {
+	if loader.singleElementCache == nil {
+		loader.singleElementCache = make(map[singleElementKey]cachedSingleElement)
+	}
+	loader.singleElementCache[key] = cachedSingleElement{
+		value:   value,
+		refPath: copyURI(refPath),
+	}
+}
+
+func singleElementURI(u *url.URL) string {
+	if is_file(u) {
+		cleaned := *u
+		cleaned.Path = path.Clean(cleaned.Path)
+		return cleaned.String()
+	}
+	return u.String()
+}
+
+func (loader *Loader) shouldVisitSingleRef(kind, ref, uri string, fn func(value any)) bool {
+	if !loader.shouldVisitRef(kind, uri, fn) {
+		return false
+	}
+	if ref != uri && !loader.shouldVisitRef(kind, ref, fn) {
+		return false
+	}
+	return true
+}
+
+func (loader *Loader) visitSingleRef(kind, ref, uri string) {
+	loader.visitRef(kind, ref)
+	if uri != ref {
+		loader.visitRef(kind, uri)
+	}
+}
+
+func (loader *Loader) unvisitSingleRef(kind, ref, uri string, value any) {
+	if uri != ref {
+		loader.unvisitRef(kind, uri, value)
+	}
+	loader.unvisitRef(kind, ref, value)
+}
+
+func resolveCachedSingleElement[V any](
+	loader *Loader,
+	kind string,
+	doc *T,
+	ref string,
+	documentPath *url.URL,
+	errMUST error,
+	setTarget func(value *V, refPath *url.URL),
+	applyMeta func(value *V),
+	loadAndResolve func(resolvedPath *url.URL) (*V, *url.URL, *T, error),
+) (done bool, resolvedDoc *T, nextPath *url.URL, unvisit func(), err error) {
+	resolvedPath, err := loader.resolveSingleElementURI(ref, documentPath)
+	if err != nil {
+		return true, doc, documentPath, nil, err
+	}
+	uri := singleElementURI(resolvedPath)
+	key := singleElementKey{kind: kind, doc: doc, uri: uri}
+	if cached, ok := loader.lookupSingleElement(key); ok {
+		if cached.value != nil {
+			value := cached.value.(*V)
+			setTarget(value, cached.refPath)
+			if applyMeta != nil {
+				applyMeta(value)
+			}
+		}
+		return true, doc, documentPath, nil, nil
+	}
+	if !loader.shouldVisitSingleRef(kind, ref, uri, func(value any) {
+		v := value.(*V)
+		refPath := resolvedPath
+		if cached, ok := loader.lookupSingleElement(key); ok && cached.refPath != nil {
+			refPath = cached.refPath
+		}
+		setTarget(v, refPath)
+		if applyMeta != nil {
+			applyMeta(v)
+		}
+	}) {
+		return true, doc, documentPath, nil, nil
+	}
+	loader.visitSingleRef(kind, ref, uri)
+	value, targetPath, targetDoc, err := loadAndResolve(resolvedPath)
+	if err != nil {
+		if err == errMUST {
+			loader.storeSingleElement(key, nil, nil)
+			loader.unvisitSingleRef(kind, ref, uri, nil)
+			return true, doc, documentPath, nil, nil
+		}
+		loader.unvisitSingleRef(kind, ref, uri, nil)
+		return true, doc, documentPath, nil, err
+	}
+	if value == nil {
+		loader.unvisitSingleRef(kind, ref, uri, nil)
+		return true, doc, documentPath, nil, nil
+	}
+	targetPath = cmp.Or(targetPath, resolvedPath)
+	setTarget(value, targetPath)
+	loader.storeSingleElement(key, value, targetPath)
+	unvisit = func() {
+		loader.unvisitSingleRef(kind, ref, uri, value)
+	}
+	if applyMeta != nil {
+		applyMeta(value)
+	}
+	nextPath = copyURI(targetPath)
+	nextPath.Fragment = ""
+	return false, cmp.Or(targetDoc, doc), nextPath, unvisit, nil
 }
 
 // rememberOriginTree retains doc's parsed node tree for
@@ -292,6 +430,8 @@ func (loader *Loader) ResolveRefsIn(doc *T, location *url.URL) (err error) {
 
 	if loader.resolvingDepth == 0 {
 		loader.rootDoc = doc
+		loader.singleElementCache = make(map[singleElementKey]cachedSingleElement)
+		defer func() { loader.singleElementCache = nil }()
 	}
 	loader.resolvingDepth++
 	defer func() { loader.resolvingDepth-- }()
@@ -835,31 +975,44 @@ func (loader *Loader) resolveHeaderRef(doc *T, component *HeaderRef, documentPat
 		if component.Value != nil {
 			return nil
 		}
-		if !loader.shouldVisitRef("Header", ref, func(value any) {
-			component.Value = value.(*Header)
-			applyHeaderRefMetadata(component.Value, component, isOpenAPI31OrLater)
-			refPath, _ := loader.resolveRefPath(ref, documentPath)
-			component.setRefPath(refPath)
-		}) {
-			return nil
-		}
-		loader.visitRef("Header", ref)
 		if isSingleRefElement(ref) {
-			var resolved HeaderRef
-			if documentPath, err = loader.loadSingleElementFromURI(ref, documentPath, &resolved); err != nil {
+			done, targetDoc, nextPath, unvisit, err := resolveCachedSingleElement(
+				loader, "Header", doc, ref, documentPath, errMUSTHeader,
+				func(value *Header, refPath *url.URL) {
+					component.Value = value
+					component.setRefPath(refPath)
+				},
+				func(value *Header) {
+					applyHeaderRefMetadata(value, component, isOpenAPI31OrLater)
+				},
+				func(resolvedPath *url.URL) (*Header, *url.URL, *T, error) {
+					var resolved HeaderRef
+					if _, err := loader.unmarshalSingleElementFromURI(resolvedPath, &resolved); err != nil {
+						return nil, nil, nil, err
+					}
+					// The file holds the Header itself or a $ref to it, to follow from there.
+					if err := loader.resolveHeaderRef(doc, &resolved, resolvedPath); err != nil {
+						return nil, nil, nil, err
+					}
+					return resolved.Value, resolved.RefPath(), doc, nil
+				},
+			)
+			if err != nil || done {
 				return err
 			}
-			// The file holds the Header itself or a $ref to it, to follow from there.
-			if err := loader.resolveHeaderRef(doc, &resolved, documentPath); err != nil {
-				if err == errMUSTHeader {
-					return nil
-				}
-				return err
-			}
-			if component.Value = resolved.Value; component.Value != nil {
-				component.setRefPath(cmp.Or(resolved.RefPath(), documentPath))
-			}
+			doc = targetDoc
+			documentPath = nextPath
+			defer unvisit()
 		} else {
+			if !loader.shouldVisitRef("Header", ref, func(value any) {
+				component.Value = value.(*Header)
+				applyHeaderRefMetadata(component.Value, component, isOpenAPI31OrLater)
+				refPath, _ := loader.resolveRefPath(ref, documentPath)
+				component.setRefPath(refPath)
+			}) {
+				return nil
+			}
+			loader.visitRef("Header", ref)
 			var resolved HeaderRef
 			doc, componentPath, err := loader.resolveComponent(doc, ref, documentPath, &resolved)
 			if err != nil {
@@ -874,9 +1027,9 @@ func (loader *Loader) resolveHeaderRef(doc *T, component *HeaderRef, documentPat
 			if component.Value = resolved.Value; component.Value != nil {
 				component.setRefPath(resolved.RefPath())
 			}
+			defer loader.unvisitRef("Header", ref, component.Value)
+			applyHeaderRefMetadata(component.Value, component, isOpenAPI31OrLater)
 		}
-		defer loader.unvisitRef("Header", ref, component.Value)
-		applyHeaderRefMetadata(component.Value, component, isOpenAPI31OrLater)
 	}
 	value := component.Value
 	if value == nil {
@@ -926,31 +1079,44 @@ func (loader *Loader) resolveParameterRef(doc *T, component *ParameterRef, docum
 		if component.Value != nil {
 			return nil
 		}
-		if !loader.shouldVisitRef("Parameter", ref, func(value any) {
-			component.Value = value.(*Parameter)
-			applyParameterRefMetadata(component.Value, component, isOpenAPI31OrLater)
-			refPath, _ := loader.resolveRefPath(ref, documentPath)
-			component.setRefPath(refPath)
-		}) {
-			return nil
-		}
-		loader.visitRef("Parameter", ref)
 		if isSingleRefElement(ref) {
-			var resolved ParameterRef
-			if documentPath, err = loader.loadSingleElementFromURI(ref, documentPath, &resolved); err != nil {
+			done, targetDoc, nextPath, unvisit, err := resolveCachedSingleElement(
+				loader, "Parameter", doc, ref, documentPath, errMUSTParameter,
+				func(value *Parameter, refPath *url.URL) {
+					component.Value = value
+					component.setRefPath(refPath)
+				},
+				func(value *Parameter) {
+					applyParameterRefMetadata(value, component, isOpenAPI31OrLater)
+				},
+				func(resolvedPath *url.URL) (*Parameter, *url.URL, *T, error) {
+					var resolved ParameterRef
+					if _, err := loader.unmarshalSingleElementFromURI(resolvedPath, &resolved); err != nil {
+						return nil, nil, nil, err
+					}
+					// The file holds the Parameter itself or a $ref to it, to follow from there.
+					if err := loader.resolveParameterRef(doc, &resolved, resolvedPath); err != nil {
+						return nil, nil, nil, err
+					}
+					return resolved.Value, resolved.RefPath(), doc, nil
+				},
+			)
+			if err != nil || done {
 				return err
 			}
-			// The file holds the Parameter itself or a $ref to it, to follow from there.
-			if err := loader.resolveParameterRef(doc, &resolved, documentPath); err != nil {
-				if err == errMUSTParameter {
-					return nil
-				}
-				return err
-			}
-			if component.Value = resolved.Value; component.Value != nil {
-				component.setRefPath(cmp.Or(resolved.RefPath(), documentPath))
-			}
+			doc = targetDoc
+			documentPath = nextPath
+			defer unvisit()
 		} else {
+			if !loader.shouldVisitRef("Parameter", ref, func(value any) {
+				component.Value = value.(*Parameter)
+				applyParameterRefMetadata(component.Value, component, isOpenAPI31OrLater)
+				refPath, _ := loader.resolveRefPath(ref, documentPath)
+				component.setRefPath(refPath)
+			}) {
+				return nil
+			}
+			loader.visitRef("Parameter", ref)
 			var resolved ParameterRef
 			doc, componentPath, err := loader.resolveComponent(doc, ref, documentPath, &resolved)
 			if err != nil {
@@ -965,9 +1131,9 @@ func (loader *Loader) resolveParameterRef(doc *T, component *ParameterRef, docum
 			if component.Value = resolved.Value; component.Value != nil {
 				component.setRefPath(resolved.RefPath())
 			}
+			defer loader.unvisitRef("Parameter", ref, component.Value)
+			applyParameterRefMetadata(component.Value, component, isOpenAPI31OrLater)
 		}
-		defer loader.unvisitRef("Parameter", ref, component.Value)
-		applyParameterRefMetadata(component.Value, component, isOpenAPI31OrLater)
 	}
 	value := component.Value
 	if value == nil {
@@ -1020,31 +1186,44 @@ func (loader *Loader) resolveRequestBodyRef(doc *T, component *RequestBodyRef, d
 		if component.Value != nil {
 			return nil
 		}
-		if !loader.shouldVisitRef("RequestBody", ref, func(value any) {
-			component.Value = value.(*RequestBody)
-			applyRequestBodyRefMetadata(component.Value, component, isOpenAPI31OrLater)
-			refPath, _ := loader.resolveRefPath(ref, documentPath)
-			component.setRefPath(refPath)
-		}) {
-			return nil
-		}
-		loader.visitRef("RequestBody", ref)
 		if isSingleRefElement(ref) {
-			var resolved RequestBodyRef
-			if documentPath, err = loader.loadSingleElementFromURI(ref, documentPath, &resolved); err != nil {
+			done, targetDoc, nextPath, unvisit, err := resolveCachedSingleElement(
+				loader, "RequestBody", doc, ref, documentPath, errMUSTRequestBody,
+				func(value *RequestBody, refPath *url.URL) {
+					component.Value = value
+					component.setRefPath(refPath)
+				},
+				func(value *RequestBody) {
+					applyRequestBodyRefMetadata(value, component, isOpenAPI31OrLater)
+				},
+				func(resolvedPath *url.URL) (*RequestBody, *url.URL, *T, error) {
+					var resolved RequestBodyRef
+					if _, err := loader.unmarshalSingleElementFromURI(resolvedPath, &resolved); err != nil {
+						return nil, nil, nil, err
+					}
+					// The file holds the RequestBody itself or a $ref to it, to follow from there.
+					if err := loader.resolveRequestBodyRef(doc, &resolved, resolvedPath); err != nil {
+						return nil, nil, nil, err
+					}
+					return resolved.Value, resolved.RefPath(), doc, nil
+				},
+			)
+			if err != nil || done {
 				return err
 			}
-			// The file holds the RequestBody itself or a $ref to it, to follow from there.
-			if err := loader.resolveRequestBodyRef(doc, &resolved, documentPath); err != nil {
-				if err == errMUSTRequestBody {
-					return nil
-				}
-				return err
-			}
-			if component.Value = resolved.Value; component.Value != nil {
-				component.setRefPath(cmp.Or(resolved.RefPath(), documentPath))
-			}
+			doc = targetDoc
+			documentPath = nextPath
+			defer unvisit()
 		} else {
+			if !loader.shouldVisitRef("RequestBody", ref, func(value any) {
+				component.Value = value.(*RequestBody)
+				applyRequestBodyRefMetadata(component.Value, component, isOpenAPI31OrLater)
+				refPath, _ := loader.resolveRefPath(ref, documentPath)
+				component.setRefPath(refPath)
+			}) {
+				return nil
+			}
+			loader.visitRef("RequestBody", ref)
 			var resolved RequestBodyRef
 			doc, componentPath, err := loader.resolveComponent(doc, ref, documentPath, &resolved)
 			if err != nil {
@@ -1059,9 +1238,9 @@ func (loader *Loader) resolveRequestBodyRef(doc *T, component *RequestBodyRef, d
 			if component.Value = resolved.Value; component.Value != nil {
 				component.setRefPath(resolved.RefPath())
 			}
+			defer loader.unvisitRef("RequestBody", ref, component.Value)
+			applyRequestBodyRefMetadata(component.Value, component, isOpenAPI31OrLater)
 		}
-		defer loader.unvisitRef("RequestBody", ref, component.Value)
-		applyRequestBodyRefMetadata(component.Value, component, isOpenAPI31OrLater)
 	}
 	value := component.Value
 	if value == nil {
@@ -1101,31 +1280,44 @@ func (loader *Loader) resolveResponseRef(doc *T, component *ResponseRef, documen
 		if component.Value != nil {
 			return nil
 		}
-		if !loader.shouldVisitRef("Response", ref, func(value any) {
-			component.Value = value.(*Response)
-			applyResponseRefMetadata(component.Value, component, isOpenAPI31OrLater)
-			refPath, _ := loader.resolveRefPath(ref, documentPath)
-			component.setRefPath(refPath)
-		}) {
-			return nil
-		}
-		loader.visitRef("Response", ref)
 		if isSingleRefElement(ref) {
-			var resolved ResponseRef
-			if documentPath, err = loader.loadSingleElementFromURI(ref, documentPath, &resolved); err != nil {
+			done, targetDoc, nextPath, unvisit, err := resolveCachedSingleElement(
+				loader, "Response", doc, ref, documentPath, errMUSTResponse,
+				func(value *Response, refPath *url.URL) {
+					component.Value = value
+					component.setRefPath(refPath)
+				},
+				func(value *Response) {
+					applyResponseRefMetadata(value, component, isOpenAPI31OrLater)
+				},
+				func(resolvedPath *url.URL) (*Response, *url.URL, *T, error) {
+					var resolved ResponseRef
+					if _, err := loader.unmarshalSingleElementFromURI(resolvedPath, &resolved); err != nil {
+						return nil, nil, nil, err
+					}
+					// The file holds the Response itself or a $ref to it, to follow from there.
+					if err := loader.resolveResponseRef(doc, &resolved, resolvedPath); err != nil {
+						return nil, nil, nil, err
+					}
+					return resolved.Value, resolved.RefPath(), doc, nil
+				},
+			)
+			if err != nil || done {
 				return err
 			}
-			// The file holds the Response itself or a $ref to it, to follow from there.
-			if err := loader.resolveResponseRef(doc, &resolved, documentPath); err != nil {
-				if err == errMUSTResponse {
-					return nil
-				}
-				return err
-			}
-			if component.Value = resolved.Value; component.Value != nil {
-				component.setRefPath(cmp.Or(resolved.RefPath(), documentPath))
-			}
+			doc = targetDoc
+			documentPath = nextPath
+			defer unvisit()
 		} else {
+			if !loader.shouldVisitRef("Response", ref, func(value any) {
+				component.Value = value.(*Response)
+				applyResponseRefMetadata(component.Value, component, isOpenAPI31OrLater)
+				refPath, _ := loader.resolveRefPath(ref, documentPath)
+				component.setRefPath(refPath)
+			}) {
+				return nil
+			}
+			loader.visitRef("Response", ref)
 			var resolved ResponseRef
 			doc, componentPath, err := loader.resolveComponent(doc, ref, documentPath, &resolved)
 			if err != nil {
@@ -1140,9 +1332,9 @@ func (loader *Loader) resolveResponseRef(doc *T, component *ResponseRef, documen
 			if component.Value = resolved.Value; component.Value != nil {
 				component.setRefPath(resolved.RefPath())
 			}
+			defer loader.unvisitRef("Response", ref, component.Value)
+			applyResponseRefMetadata(component.Value, component, isOpenAPI31OrLater)
 		}
-		defer loader.unvisitRef("Response", ref, component.Value)
-		applyResponseRefMetadata(component.Value, component, isOpenAPI31OrLater)
 	}
 	value := component.Value
 	if value == nil {
@@ -1213,40 +1405,55 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 				return err
 			}
 		}
-		if !loader.shouldVisitRef("Schema", ref, func(value any) {
-			component.Value = value.(*Schema)
-			refPath, _ := loader.resolveRefPath(ref, documentPath)
-			component.setRefPath(refPath)
-			// A $ref reached again while its target is still being resolved is
-			// filled in here when the cycle unwinds, which can overwrite a value
-			// that already had its siblings applied, so apply them here as well.
-			component.applyRefSiblings(loader.isOpenAPI31OrLater(doc))
-		}) {
-			return nil
-		}
-		loader.visitRef("Schema", ref)
 		if isSingleRefElement(ref) {
-			var resolved SchemaRef
-			if documentPath, err = loader.loadSingleElementFromURI(ref, documentPath, &resolved); err != nil {
+			done, targetDoc, nextPath, unvisit, err := resolveCachedSingleElement(
+				loader, "Schema", doc, ref, documentPath, errMUSTSchema,
+				func(value *Schema, refPath *url.URL) {
+					component.Value = value
+					component.setRefPath(refPath)
+				},
+				func(*Schema) {
+					component.applyRefSiblings(loader.isOpenAPI31OrLater(doc))
+				},
+				func(resolvedPath *url.URL) (*Schema, *url.URL, *T, error) {
+					var resolved SchemaRef
+					data, err := loader.unmarshalSingleElementFromURI(resolvedPath, &resolved)
+					if err != nil {
+						return nil, nil, nil, err
+					}
+					targetDoc := doc
+					if strings.HasPrefix(resolved.Ref, "#") {
+						// Local fragments belong to the referenced file, not the referring document.
+						if targetDoc, err = loader.loadFromDataWithPathInternal(data, resolvedPath); err != nil {
+							return nil, nil, nil, err
+						}
+					}
+					// The file holds the Schema itself or a $ref to it, to follow from there.
+					if err := loader.resolveSchemaRef(targetDoc, &resolved, resolvedPath, visited); err != nil {
+						return nil, nil, nil, err
+					}
+					return resolved.Value, resolved.RefPath(), targetDoc, nil
+				},
+			)
+			if err != nil || done {
 				return err
 			}
-			if strings.HasPrefix(resolved.Ref, "#") {
-				// Local fragments belong to the referenced file, not the referring document.
-				if doc, err = loader.loadFromURIInternal(documentPath); err != nil {
-					return err
-				}
-			}
-			// The file holds the Schema itself or a $ref to it, to follow from there.
-			if err := loader.resolveSchemaRef(doc, &resolved, documentPath, visited); err != nil {
-				if err == errMUSTSchema {
-					return nil
-				}
-				return err
-			}
-			if component.Value = resolved.Value; component.Value != nil {
-				component.setRefPath(cmp.Or(resolved.RefPath(), documentPath))
-			}
+			doc = targetDoc
+			documentPath = nextPath
+			defer unvisit()
 		} else {
+			if !loader.shouldVisitRef("Schema", ref, func(value any) {
+				component.Value = value.(*Schema)
+				refPath, _ := loader.resolveRefPath(ref, documentPath)
+				component.setRefPath(refPath)
+				// A $ref reached again while its target is still being resolved is
+				// filled in here when the cycle unwinds, which can overwrite a value
+				// that already had its siblings applied, so apply them here as well.
+				component.applyRefSiblings(loader.isOpenAPI31OrLater(doc))
+			}) {
+				return nil
+			}
+			loader.visitRef("Schema", ref)
 			var resolved SchemaRef
 			doc, componentPath, err := loader.resolveComponent(doc, ref, documentPath, &resolved)
 			if err != nil {
@@ -1261,15 +1468,15 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 			if component.Value = resolved.Value; component.Value != nil {
 				component.setRefPath(resolved.RefPath())
 			}
-		}
-		defer loader.unvisitRef("Schema", ref, component.Value)
+			defer loader.unvisitRef("Schema", ref, component.Value)
 
-		// OAS 3.1 / JSON Schema 2020-12: apply sibling keywords from the original schema
-		// object on top of the resolved $ref value. In 3.1, siblings are not ignored —
-		// they augment the referenced schema (e.g. deprecated:true alongside $ref).
-		// Only apply for OAS 3.1+ — in 3.0 $ref replaces its entire object and siblings
-		// are (validly) ignored.
-		component.applyRefSiblings(loader.isOpenAPI31OrLater(doc))
+			// OAS 3.1 / JSON Schema 2020-12: apply sibling keywords from the original schema
+			// object on top of the resolved $ref value. In 3.1, siblings are not ignored —
+			// they augment the referenced schema (e.g. deprecated:true alongside $ref).
+			// Only apply for OAS 3.1+ — in 3.0 $ref replaces its entire object and siblings
+			// are (validly) ignored.
+			component.applyRefSiblings(loader.isOpenAPI31OrLater(doc))
+		}
 	}
 	value := component.Value
 	if value == nil {
@@ -1430,6 +1637,33 @@ func (loader *Loader) resolveSecuritySchemeRef(doc *T, component *SecurityScheme
 		if component.Value != nil {
 			return nil
 		}
+		if isSingleRefElement(ref) {
+			done, _, _, unvisit, err := resolveCachedSingleElement(
+				loader, "SecurityScheme", doc, ref, documentPath, errMUSTSecurityScheme,
+				func(value *SecurityScheme, refPath *url.URL) {
+					component.Value = value
+					component.setRefPath(refPath)
+				},
+				func(value *SecurityScheme) {
+					applySecuritySchemeRefMetadata(value, component, isOpenAPI31OrLater)
+				},
+				func(resolvedPath *url.URL) (*SecurityScheme, *url.URL, *T, error) {
+					var resolved SecuritySchemeRef
+					if _, err := loader.unmarshalSingleElementFromURI(resolvedPath, &resolved); err != nil {
+						return nil, nil, nil, err
+					}
+					// The file holds the SecurityScheme itself or a $ref to it, to follow from there.
+					if err := loader.resolveSecuritySchemeRef(doc, &resolved, resolvedPath); err != nil {
+						return nil, nil, nil, err
+					}
+					return resolved.Value, resolved.RefPath(), doc, nil
+				},
+			)
+			if !done {
+				unvisit()
+			}
+			return err
+		}
 		if !loader.shouldVisitRef("SecurityScheme", ref, func(value any) {
 			component.Value = value.(*SecurityScheme)
 			applySecuritySchemeRefMetadata(component.Value, component, isOpenAPI31OrLater)
@@ -1439,36 +1673,19 @@ func (loader *Loader) resolveSecuritySchemeRef(doc *T, component *SecurityScheme
 			return nil
 		}
 		loader.visitRef("SecurityScheme", ref)
-		if isSingleRefElement(ref) {
-			var resolved SecuritySchemeRef
-			if documentPath, err = loader.loadSingleElementFromURI(ref, documentPath, &resolved); err != nil {
-				return err
+		var resolved SecuritySchemeRef
+		doc, componentPath, err := loader.resolveComponent(doc, ref, documentPath, &resolved)
+		if err != nil {
+			return err
+		}
+		if err := loader.resolveSecuritySchemeRef(doc, &resolved, componentPath); err != nil {
+			if err == errMUSTSecurityScheme {
+				return nil
 			}
-			// The file holds the SecurityScheme itself or a $ref to it, to follow from there.
-			if err := loader.resolveSecuritySchemeRef(doc, &resolved, documentPath); err != nil {
-				if err == errMUSTSecurityScheme {
-					return nil
-				}
-				return err
-			}
-			if component.Value = resolved.Value; component.Value != nil {
-				component.setRefPath(cmp.Or(resolved.RefPath(), documentPath))
-			}
-		} else {
-			var resolved SecuritySchemeRef
-			doc, componentPath, err := loader.resolveComponent(doc, ref, documentPath, &resolved)
-			if err != nil {
-				return err
-			}
-			if err := loader.resolveSecuritySchemeRef(doc, &resolved, componentPath); err != nil {
-				if err == errMUSTSecurityScheme {
-					return nil
-				}
-				return err
-			}
-			if component.Value = resolved.Value; component.Value != nil {
-				component.setRefPath(resolved.RefPath())
-			}
+			return err
+		}
+		if component.Value = resolved.Value; component.Value != nil {
+			component.setRefPath(resolved.RefPath())
 		}
 		defer loader.unvisitRef("SecurityScheme", ref, component.Value)
 		applySecuritySchemeRefMetadata(component.Value, component, isOpenAPI31OrLater)
@@ -1506,6 +1723,33 @@ func (loader *Loader) resolveExampleRef(doc *T, component *ExampleRef, documentP
 		if component.Value != nil {
 			return nil
 		}
+		if isSingleRefElement(ref) {
+			done, _, _, unvisit, err := resolveCachedSingleElement(
+				loader, "Example", doc, ref, documentPath, errMUSTExample,
+				func(value *Example, refPath *url.URL) {
+					component.Value = value
+					component.setRefPath(refPath)
+				},
+				func(value *Example) {
+					applyExampleRefMetadata(value, component, isOpenAPI31OrLater)
+				},
+				func(resolvedPath *url.URL) (*Example, *url.URL, *T, error) {
+					var resolved ExampleRef
+					if _, err := loader.unmarshalSingleElementFromURI(resolvedPath, &resolved); err != nil {
+						return nil, nil, nil, err
+					}
+					// The file holds the Example itself or a $ref to it, to follow from there.
+					if err := loader.resolveExampleRef(doc, &resolved, resolvedPath); err != nil {
+						return nil, nil, nil, err
+					}
+					return resolved.Value, resolved.RefPath(), doc, nil
+				},
+			)
+			if !done {
+				unvisit()
+			}
+			return err
+		}
 		if !loader.shouldVisitRef("Example", ref, func(value any) {
 			component.Value = value.(*Example)
 			applyExampleRefMetadata(component.Value, component, isOpenAPI31OrLater)
@@ -1515,36 +1759,19 @@ func (loader *Loader) resolveExampleRef(doc *T, component *ExampleRef, documentP
 			return nil
 		}
 		loader.visitRef("Example", ref)
-		if isSingleRefElement(ref) {
-			var resolved ExampleRef
-			if documentPath, err = loader.loadSingleElementFromURI(ref, documentPath, &resolved); err != nil {
-				return err
+		var resolved ExampleRef
+		doc, componentPath, err := loader.resolveComponent(doc, ref, documentPath, &resolved)
+		if err != nil {
+			return err
+		}
+		if err := loader.resolveExampleRef(doc, &resolved, componentPath); err != nil {
+			if err == errMUSTExample {
+				return nil
 			}
-			// The file holds the Example itself or a $ref to it, to follow from there.
-			if err := loader.resolveExampleRef(doc, &resolved, documentPath); err != nil {
-				if err == errMUSTExample {
-					return nil
-				}
-				return err
-			}
-			if component.Value = resolved.Value; component.Value != nil {
-				component.setRefPath(cmp.Or(resolved.RefPath(), documentPath))
-			}
-		} else {
-			var resolved ExampleRef
-			doc, componentPath, err := loader.resolveComponent(doc, ref, documentPath, &resolved)
-			if err != nil {
-				return err
-			}
-			if err := loader.resolveExampleRef(doc, &resolved, componentPath); err != nil {
-				if err == errMUSTExample {
-					return nil
-				}
-				return err
-			}
-			if component.Value = resolved.Value; component.Value != nil {
-				component.setRefPath(resolved.RefPath())
-			}
+			return err
+		}
+		if component.Value = resolved.Value; component.Value != nil {
+			component.setRefPath(resolved.RefPath())
 		}
 		defer loader.unvisitRef("Example", ref, component.Value)
 		applyExampleRefMetadata(component.Value, component, isOpenAPI31OrLater)
@@ -1561,30 +1788,41 @@ func (loader *Loader) resolveCallbackRef(doc *T, component *CallbackRef, documen
 		if component.Value != nil {
 			return nil
 		}
-		if !loader.shouldVisitRef("Callback", ref, func(value any) {
-			component.Value = value.(*Callback)
-			refPath, _ := loader.resolveRefPath(ref, documentPath)
-			component.setRefPath(refPath)
-		}) {
-			return nil
-		}
-		loader.visitRef("Callback", ref)
 		if isSingleRefElement(ref) {
-			var resolved CallbackRef
-			if documentPath, err = loader.loadSingleElementFromURI(ref, documentPath, &resolved); err != nil {
+			done, targetDoc, nextPath, unvisit, err := resolveCachedSingleElement(
+				loader, "Callback", doc, ref, documentPath, errMUSTCallback,
+				func(value *Callback, refPath *url.URL) {
+					component.Value = value
+					component.setRefPath(refPath)
+				},
+				nil,
+				func(resolvedPath *url.URL) (*Callback, *url.URL, *T, error) {
+					var resolved CallbackRef
+					if _, err := loader.unmarshalSingleElementFromURI(resolvedPath, &resolved); err != nil {
+						return nil, nil, nil, err
+					}
+					// The file holds the Callback itself or a $ref to it, to follow from there.
+					if err := loader.resolveCallbackRef(doc, &resolved, resolvedPath); err != nil {
+						return nil, nil, nil, err
+					}
+					return resolved.Value, resolved.RefPath(), doc, nil
+				},
+			)
+			if err != nil || done {
 				return err
 			}
-			// The file holds the Callback itself or a $ref to it, to follow from there.
-			if err := loader.resolveCallbackRef(doc, &resolved, documentPath); err != nil {
-				if err == errMUSTCallback {
-					return nil
-				}
-				return err
-			}
-			if component.Value = resolved.Value; component.Value != nil {
-				component.setRefPath(cmp.Or(resolved.RefPath(), documentPath))
-			}
+			doc = targetDoc
+			documentPath = nextPath
+			defer unvisit()
 		} else {
+			if !loader.shouldVisitRef("Callback", ref, func(value any) {
+				component.Value = value.(*Callback)
+				refPath, _ := loader.resolveRefPath(ref, documentPath)
+				component.setRefPath(refPath)
+			}) {
+				return nil
+			}
+			loader.visitRef("Callback", ref)
 			var resolved CallbackRef
 			doc, componentPath, err := loader.resolveComponent(doc, ref, documentPath, &resolved)
 			if err != nil {
@@ -1599,8 +1837,8 @@ func (loader *Loader) resolveCallbackRef(doc *T, component *CallbackRef, documen
 			if component.Value = resolved.Value; component.Value != nil {
 				component.setRefPath(resolved.RefPath())
 			}
+			defer loader.unvisitRef("Callback", ref, component.Value)
 		}
-		defer loader.unvisitRef("Callback", ref, component.Value)
 	}
 	value := component.Value
 	if value == nil {
@@ -1642,6 +1880,33 @@ func (loader *Loader) resolveLinkRef(doc *T, component *LinkRef, documentPath *u
 		if component.Value != nil {
 			return nil
 		}
+		if isSingleRefElement(ref) {
+			done, _, _, unvisit, err := resolveCachedSingleElement(
+				loader, "Link", doc, ref, documentPath, errMUSTLink,
+				func(value *Link, refPath *url.URL) {
+					component.Value = value
+					component.setRefPath(refPath)
+				},
+				func(value *Link) {
+					applyLinkRefMetadata(value, component, isOpenAPI31OrLater)
+				},
+				func(resolvedPath *url.URL) (*Link, *url.URL, *T, error) {
+					var resolved LinkRef
+					if _, err := loader.unmarshalSingleElementFromURI(resolvedPath, &resolved); err != nil {
+						return nil, nil, nil, err
+					}
+					// The file holds the Link itself or a $ref to it, to follow from there.
+					if err := loader.resolveLinkRef(doc, &resolved, resolvedPath); err != nil {
+						return nil, nil, nil, err
+					}
+					return resolved.Value, resolved.RefPath(), doc, nil
+				},
+			)
+			if !done {
+				unvisit()
+			}
+			return err
+		}
 		if !loader.shouldVisitRef("Link", ref, func(value any) {
 			component.Value = value.(*Link)
 			applyLinkRefMetadata(component.Value, component, isOpenAPI31OrLater)
@@ -1651,36 +1916,19 @@ func (loader *Loader) resolveLinkRef(doc *T, component *LinkRef, documentPath *u
 			return nil
 		}
 		loader.visitRef("Link", ref)
-		if isSingleRefElement(ref) {
-			var resolved LinkRef
-			if documentPath, err = loader.loadSingleElementFromURI(ref, documentPath, &resolved); err != nil {
-				return err
+		var resolved LinkRef
+		doc, componentPath, err := loader.resolveComponent(doc, ref, documentPath, &resolved)
+		if err != nil {
+			return err
+		}
+		if err := loader.resolveLinkRef(doc, &resolved, componentPath); err != nil {
+			if err == errMUSTLink {
+				return nil
 			}
-			// The file holds the Link itself or a $ref to it, to follow from there.
-			if err := loader.resolveLinkRef(doc, &resolved, documentPath); err != nil {
-				if err == errMUSTLink {
-					return nil
-				}
-				return err
-			}
-			if component.Value = resolved.Value; component.Value != nil {
-				component.setRefPath(cmp.Or(resolved.RefPath(), documentPath))
-			}
-		} else {
-			var resolved LinkRef
-			doc, componentPath, err := loader.resolveComponent(doc, ref, documentPath, &resolved)
-			if err != nil {
-				return err
-			}
-			if err := loader.resolveLinkRef(doc, &resolved, componentPath); err != nil {
-				if err == errMUSTLink {
-					return nil
-				}
-				return err
-			}
-			if component.Value = resolved.Value; component.Value != nil {
-				component.setRefPath(resolved.RefPath())
-			}
+			return err
+		}
+		if component.Value = resolved.Value; component.Value != nil {
+			component.setRefPath(resolved.RefPath())
 		}
 		defer loader.unvisitRef("Link", ref, component.Value)
 		applyLinkRefMetadata(component.Value, component, isOpenAPI31OrLater)
@@ -1710,24 +1958,64 @@ func (loader *Loader) resolvePathItemRef(doc *T, pathItem *PathItem, documentPat
 			*pathItem = resolved
 			pathItem.Ref = ref
 			pathItem.refResolved = true
+			pathItem.refSiblings = siblings
 			if siblings != nil {
 				pathItem.mergeRefSiblings(siblings)
-				pathItem.refSiblings = siblings
 			}
 		}
-		if !loader.shouldVisitRef("PathItem", ref, func(value any) {
-			resolvedTo(*value.(*PathItem))
-		}) {
-			return nil
-		}
-		loader.visitRef("PathItem", ref)
 		if isSingleRefElement(ref) {
+			resolvedPath, err := loader.resolveSingleElementURI(ref, documentPath)
+			if err != nil {
+				return err
+			}
+			if siblings != nil {
+				if err := loader.resolvePathItemRef(doc, siblings, documentPath); err != nil {
+					return err
+				}
+			}
+			uri := singleElementURI(resolvedPath)
+			key := singleElementKey{kind: "PathItem", doc: doc, uri: uri}
+			if cached, ok := loader.lookupSingleElement(key); ok {
+				resolvedTo(*cached.value.(*PathItem))
+				return nil
+			}
+			if !loader.shouldVisitSingleRef("PathItem", ref, uri, func(value any) {
+				resolvedTo(*value.(*PathItem))
+			}) {
+				return nil
+			}
+			loader.visitSingleRef("PathItem", ref, uri)
 			var p PathItem
-			if documentPath, err = loader.loadSingleElementFromURI(ref, documentPath, &p); err != nil {
-				return
+			if _, err := loader.unmarshalSingleElementFromURI(resolvedPath, &p); err != nil {
+				loader.unvisitSingleRef("PathItem", ref, uri, nil)
+				return err
+			}
+			if err := loader.resolvePathItemRef(doc, &p, resolvedPath); err != nil {
+				loader.unvisitSingleRef("PathItem", ref, uri, nil)
+				return err
+			}
+			var cachedP PathItem
+			if p.Ref == "" || p.refResolved {
+				cachedP = p
+				cachedP.Ref = ""
+				cachedP.refResolved = false
+				cachedP.refSiblings = nil
+				loader.storeSingleElement(key, &cachedP, resolvedPath)
 			}
 			resolvedTo(p)
+			documentPath = resolvedPath
+			if p.Ref == "" || p.refResolved {
+				defer loader.unvisitSingleRef("PathItem", ref, uri, &cachedP)
+			} else {
+				defer loader.unvisitSingleRef("PathItem", ref, uri, nil)
+			}
 		} else {
+			if !loader.shouldVisitRef("PathItem", ref, func(value any) {
+				resolvedTo(*value.(*PathItem))
+			}) {
+				return nil
+			}
+			loader.visitRef("PathItem", ref)
 			var resolved PathItem
 			if doc, documentPath, err = loader.resolveComponent(doc, ref, documentPath, &resolved); err != nil {
 				if err == errMUSTPathItem {
@@ -1736,8 +2024,8 @@ func (loader *Loader) resolvePathItemRef(doc *T, pathItem *PathItem, documentPat
 				return
 			}
 			resolvedTo(resolved)
+			defer loader.unvisitRef("PathItem", ref, pathItem)
 		}
-		defer loader.unvisitRef("PathItem", ref, pathItem)
 	}
 
 	for _, parameter := range pathItem.Parameters {
