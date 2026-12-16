@@ -215,6 +215,30 @@ func singleElementURI(u *url.URL) string {
 	return u.String()
 }
 
+func (loader *Loader) shouldVisitSingleRef(kind, ref, uri string, fn func(value any)) bool {
+	if !loader.shouldVisitRef(kind, uri, fn) {
+		return false
+	}
+	if ref != uri && !loader.shouldVisitRef(kind, ref, fn) {
+		return false
+	}
+	return true
+}
+
+func (loader *Loader) visitSingleRef(kind, ref, uri string) {
+	loader.visitRef(kind, ref)
+	if uri != ref {
+		loader.visitRef(kind, uri)
+	}
+}
+
+func (loader *Loader) unvisitSingleRef(kind, ref, uri string, value any) {
+	if uri != ref {
+		loader.unvisitRef(kind, uri, value)
+	}
+	loader.unvisitRef(kind, ref, value)
+}
+
 func resolveCachedSingleElement[V any](
 	loader *Loader,
 	kind string,
@@ -242,7 +266,7 @@ func resolveCachedSingleElement[V any](
 		}
 		return true, doc, documentPath, nil, nil
 	}
-	if !loader.shouldVisitRef(kind, uri, func(value any) {
+	if !loader.shouldVisitSingleRef(kind, ref, uri, func(value any) {
 		v := value.(*V)
 		refPath := resolvedPath
 		if cached, ok := loader.lookupSingleElement(key); ok && cached.refPath != nil {
@@ -255,26 +279,26 @@ func resolveCachedSingleElement[V any](
 	}) {
 		return true, doc, documentPath, nil, nil
 	}
-	loader.visitRef(kind, uri)
+	loader.visitSingleRef(kind, ref, uri)
 	value, targetPath, targetDoc, err := loadAndResolve(resolvedPath)
 	if err != nil {
 		if err == errMUST {
 			loader.storeSingleElement(key, nil, nil)
-			loader.unvisitRef(kind, uri, nil)
+			loader.unvisitSingleRef(kind, ref, uri, nil)
 			return true, doc, documentPath, nil, nil
 		}
-		loader.unvisitRef(kind, uri, nil)
+		loader.unvisitSingleRef(kind, ref, uri, nil)
 		return true, doc, documentPath, nil, err
 	}
 	if value == nil {
-		loader.unvisitRef(kind, uri, nil)
+		loader.unvisitSingleRef(kind, ref, uri, nil)
 		return true, doc, documentPath, nil, nil
 	}
 	targetPath = cmp.Or(targetPath, resolvedPath)
 	setTarget(value, targetPath)
 	loader.storeSingleElement(key, value, targetPath)
 	unvisit = func() {
-		loader.unvisitRef(kind, uri, value)
+		loader.unvisitSingleRef(kind, ref, uri, value)
 	}
 	if applyMeta != nil {
 		applyMeta(value)
@@ -1955,19 +1979,19 @@ func (loader *Loader) resolvePathItemRef(doc *T, pathItem *PathItem, documentPat
 				resolvedTo(*cached.value.(*PathItem))
 				return nil
 			}
-			if !loader.shouldVisitRef("PathItem", uri, func(value any) {
+			if !loader.shouldVisitSingleRef("PathItem", ref, uri, func(value any) {
 				resolvedTo(*value.(*PathItem))
 			}) {
 				return nil
 			}
-			loader.visitRef("PathItem", uri)
+			loader.visitSingleRef("PathItem", ref, uri)
 			var p PathItem
 			if _, err := loader.unmarshalSingleElementFromURI(resolvedPath, &p); err != nil {
-				loader.unvisitRef("PathItem", uri, nil)
+				loader.unvisitSingleRef("PathItem", ref, uri, nil)
 				return err
 			}
 			if err := loader.resolvePathItemRef(doc, &p, resolvedPath); err != nil {
-				loader.unvisitRef("PathItem", uri, nil)
+				loader.unvisitSingleRef("PathItem", ref, uri, nil)
 				return err
 			}
 			var cachedP PathItem
@@ -1981,9 +2005,9 @@ func (loader *Loader) resolvePathItemRef(doc *T, pathItem *PathItem, documentPat
 			resolvedTo(p)
 			documentPath = resolvedPath
 			if p.Ref == "" || p.refResolved {
-				defer loader.unvisitRef("PathItem", uri, &cachedP)
+				defer loader.unvisitSingleRef("PathItem", ref, uri, &cachedP)
 			} else {
-				defer loader.unvisitRef("PathItem", uri, nil)
+				defer loader.unvisitSingleRef("PathItem", ref, uri, nil)
 			}
 		} else {
 			if !loader.shouldVisitRef("PathItem", ref, func(value any) {

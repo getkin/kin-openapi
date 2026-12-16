@@ -486,3 +486,37 @@ components:
 	var disallowed *openapi3.DisallowedExternalRefError
 	require.ErrorAs(t, err, &disallowed)
 }
+
+func TestWholeFileRefCatchAllReaderRelativePathTerminates(t *testing.T) {
+	t.Parallel()
+	root := []byte(`openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /p:
+    $ref: './paths/item.yaml'
+components:
+  schemas:
+    S:
+      $ref: './schemas/a.yaml'
+`)
+	otherSchema := []byte("type: object\nproperties:\n  next:\n    $ref: 'nested/b.yaml'\n")
+	otherPath := []byte("get:\n  responses:\n    '200':\n      description: ok\n  callbacks:\n    cb:\n      '/again':\n        $ref: 'sub/item.yaml'\n")
+
+	loader := openapi3.NewLoader()
+	loader.IsExternalRefsAllowed = true
+	loader.ReadFromURIFunc = func(_ *openapi3.Loader, u *url.URL) ([]byte, error) {
+		switch filepath.Base(u.Path) {
+		case "root.yaml":
+			return root, nil
+		case "item.yaml":
+			return otherPath, nil
+		default:
+			return otherSchema, nil
+		}
+	}
+
+	doc, err := loader.LoadFromDataWithPath(root, &url.URL{Path: "/spec/root.yaml"})
+	require.NoError(t, err)
+	require.NotNil(t, doc.Components.Schemas["S"].Value)
+	require.NotNil(t, doc.Paths.Value("/p").Get)
+}
