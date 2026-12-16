@@ -389,23 +389,22 @@ func (parameter *Parameter) Validate(ctx context.Context, opts ...ValidationOpti
 			return newParameterExampleAndExamplesExclusive(parameter.Name, parameter.Origin)
 		}
 
-		if vo := getValidationOptions(ctx); vo.examplesValidationDisabled {
-			return nil
-		}
-		if example := parameter.Example; example != nil {
-			if err := validateExampleValue(ctx, example, schema.Value); err != nil {
-				return newSchemaValueError("example", err, parameter.Origin)
-			}
-		} else if examples := parameter.Examples; examples != nil {
-			for _, k := range componentNames(examples) {
-				v := examples[k]
-				if err := v.Validate(ctx); err != nil {
-					return &ParameterExampleValidationError{ExampleName: k, Cause: err}
+		if vo := getValidationOptions(ctx); !vo.examplesValidationDisabled {
+			if example := parameter.Example; example != nil {
+				if err := validateExampleValue(ctx, example, schema.Value); err != nil {
+					return newSchemaValueError("example", err, parameter.Origin)
 				}
-				if err := validateExampleValue(ctx, v.Value.Value, schema.Value); err != nil {
-					return newSchemaValueError("example",
-						&ParameterExampleValidationError{ExampleName: k, Cause: err},
-						exampleValueOrigin(v.Value, parameter.Origin))
+			} else if examples := parameter.Examples; examples != nil {
+				for _, k := range componentNames(examples) {
+					v := examples[k]
+					if err := v.Validate(ctx); err != nil {
+						return &ParameterExampleValidationError{ExampleName: k, Cause: err}
+					}
+					if err := validateExampleValue(ctx, v.Value.Value, schema.Value); err != nil {
+						return newSchemaValueError("example",
+							&ParameterExampleValidationError{ExampleName: k, Cause: err},
+							exampleValueOrigin(v.Value, parameter.Origin))
+					}
 				}
 			}
 		}
