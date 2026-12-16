@@ -53,6 +53,7 @@ func codedErrorInventory() []openapi3.CodedError {
 		&openapi3.HeaderAllowReservedForbidden{},
 		&openapi3.HeaderContentSchemaExactlyOne{},
 		&openapi3.HeaderContentSingleEntry{},
+		&openapi3.HeaderExampleExamplesExclusive{},
 		&openapi3.HeaderInForbidden{},
 		&openapi3.HeaderNameForbidden{},
 		&openapi3.IDFieldFor31Plus{},

@@ -23,6 +23,7 @@
 //     top-level scopes of the document.
 //   - Narrow-scope wrappers — ComponentValidationError,
 //     ExternalDocsURLValidationError, HeaderFieldValidationError,
+//     HeaderExampleValidationError,
 //     MediaTypeExampleValidationError, MediaTypeEncodingValidationError,
 //     WebhookValidationError,
 //     ParameterFieldValidationError, ParameterExampleValidationError,
@@ -151,6 +152,20 @@ func (e *HeaderFieldValidationError) Error() string {
 }
 
 func (e *HeaderFieldValidationError) Unwrap() error { return e.Cause }
+
+// HeaderExampleValidationError wraps validation errors on a named
+// example of a Header Object.
+type HeaderExampleValidationError struct {
+	// ExampleName is the example map key.
+	ExampleName string
+	Cause       error
+}
+
+func (e *HeaderExampleValidationError) Error() string {
+	return fmt.Sprintf("example %s: %v", e.ExampleName, e.Cause)
+}
+
+func (e *HeaderExampleValidationError) Unwrap() error { return e.Cause }
 
 // MediaTypeExampleValidationError wraps validation errors on a named
 // example inside a MediaType.examples map.

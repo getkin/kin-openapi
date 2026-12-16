@@ -1,10 +1,12 @@
 package openapi3
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net/netip"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -133,14 +135,27 @@ func NewRegexpFormatValidator(pattern string) StringFormatValidator {
 
 // newDateFormatValidator matches the value against pattern, which only matches strings starting with
 // a YYYY-MM-DD date, then checks that its month has this day, as RFC 3339 requires (section 5.7).
+// For a date-time, it also checks that a leap second (second 60) falls on the last minute of a UTC day.
 func newDateFormatValidator(pattern string) StringFormatValidator {
 	re := NewRegexpFormatValidator(pattern)
 	return NewCallbackValidator(func(value string) error {
 		if err := re.Validate(value); err != nil {
 			return err
 		}
-		_, err := time.Parse(time.DateOnly, value[:len(time.DateOnly)])
-		return err
+		if _, err := time.Parse(time.DateOnly, value[:len(time.DateOnly)]); err != nil {
+			return err
+		}
+		if len(value) > len(time.DateOnly) && value[17:19] == "60" {
+			// time.Parse rejects second 60, so parse the time with second 59 to apply the offset.
+			t, err := time.Parse(time.RFC3339, strings.ToUpper(value[:17]+"59"+value[19:]))
+			if err != nil {
+				return err
+			}
+			if t = t.UTC(); t.Hour() != 23 || t.Minute() != 59 {
+				return errors.New("second 60 is only allowed at 23:59 UTC")
+			}
+		}
+		return nil
 	})
 }
 

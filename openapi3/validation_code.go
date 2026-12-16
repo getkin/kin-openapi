@@ -87,6 +87,7 @@ func (e *HeaderAllowEmptyValueForbidden) Code() string       { return "allow-emp
 func (e *HeaderAllowReservedForbidden) Code() string         { return "allow-reserved-forbidden" }
 func (e *HeaderContentSchemaExactlyOne) Code() string        { return "content-or-schema-exactly-one" }
 func (e *HeaderContentSingleEntry) Code() string             { return "header-content-single-entry" }
+func (e *HeaderExampleExamplesExclusive) Code() string       { return "example-examples-mutually-exclusive" }
 func (e *HeaderInForbidden) Code() string                    { return "in-forbidden" }
 func (e *HeaderNameForbidden) Code() string                  { return "name-forbidden" }
 func (e *IDFieldFor31Plus) Code() string                     { return "id-field-for-3-1-plus" }
