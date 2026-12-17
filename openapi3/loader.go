@@ -83,6 +83,7 @@ type Loader struct {
 	// loader currently is.
 	rootDoc        *T
 	resolvingDepth int
+	resources      *schemaResources
 }
 
 // NewLoader returns an empty Loader
@@ -299,6 +300,11 @@ func (loader *Loader) ResolveRefsIn(doc *T, location *url.URL) (err error) {
 	if loader.visitedPathItemRefs == nil {
 		loader.resetVisitedPathItemRefs()
 	}
+	if loader.isOpenAPI31OrLater(doc) {
+		parent := loader.resources
+		defer func() { loader.resources = parent }()
+		loader.resources = &schemaResources{doc: doc, location: location}
+	}
 
 	if components := doc.Components; components != nil {
 		for _, name := range componentNames(components.Headers) {
@@ -486,29 +492,9 @@ func (loader *Loader) shouldVisitRef(kind, ref string, fn func(value any)) bool 
 	return true
 }
 
-func (loader *Loader) resolveComponent(doc *T, ref string, path *url.URL, resolved any) (
-	componentDoc *T,
-	componentPath *url.URL,
-	err error,
-) {
-	if componentDoc, ref, componentPath, err = loader.resolveRefAndDocument(doc, ref, path); err != nil {
-		return nil, nil, err
-	}
-
-	parsedURL, err := url.Parse(ref)
-	if err != nil {
-		return nil, nil, fmt.Errorf("cannot parse reference: %q: %v", ref, parsedURL)
-	}
-	fragment := parsedURL.Fragment
-	if fragment == "" {
-		fragment = "/"
-	}
-	if fragment[0] != '/' {
-		return nil, nil, fmt.Errorf("expected fragment prefix '#/' in URI %q", ref)
-	}
-
-	drill := func(cursor any) (any, error) {
-		var err error // not the named result, which a failed drill must not clear
+func fragmentDriller(ref, fragment string) func(any) (any, error) {
+	return func(cursor any) (any, error) {
+		var err error
 		for pathPart := range strings.SplitSeq(fragment[1:], "/") {
 			pathPart = unescapeRefString(pathPart)
 			attempted := false
@@ -556,6 +542,30 @@ func (loader *Loader) resolveComponent(doc *T, ref string, path *url.URL, resolv
 		}
 		return cursor, nil
 	}
+}
+
+func (loader *Loader) resolveComponent(doc *T, ref string, path *url.URL, resolved any) (
+	componentDoc *T,
+	componentPath *url.URL,
+	err error,
+) {
+	if componentDoc, ref, componentPath, err = loader.resolveRefAndDocument(doc, ref, path); err != nil {
+		return nil, nil, err
+	}
+
+	parsedURL, err := url.Parse(ref)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot parse reference: %q: %v", ref, parsedURL)
+	}
+	fragment := parsedURL.Fragment
+	if fragment == "" {
+		fragment = "/"
+	}
+	if fragment[0] != '/' {
+		return nil, nil, fmt.Errorf("expected fragment prefix '#/' in URI %q", ref)
+	}
+
+	drill := fragmentDriller(ref, fragment)
 	var cursor any
 	if cursor, err = drill(componentDoc); err != nil {
 		if path == nil {
@@ -596,6 +606,13 @@ func (loader *Loader) resolveComponent(doc *T, ref string, path *url.URL, resolv
 		setPathRef(cursor)
 
 		reflect.ValueOf(resolved).Elem().Set(reflect.ValueOf(cursor).Elem())
+		// A pointer can name a $ref inside an embedded schema. Its copy
+		// resolves in the scope where it was written, not the caller's.
+		if sr, ok := cursor.(*SchemaRef); ok && loader.resources != nil {
+			if base := loader.resources.bases[sr]; base != nil {
+				loader.resources.bases[resolved.(*SchemaRef)] = base
+			}
+		}
 		return componentDoc, componentPath, nil
 
 	case reflect.TypeOf(cursor) == reflect.TypeFor[map[string]any]():
@@ -1202,6 +1219,14 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 		if component.Value != nil {
 			return nil
 		}
+		if r := loader.resources; r != nil && r.doc == doc {
+			// Index once, before the first schema reference is followed. A
+			// pointer may itself name a relative $ref inside a resource.
+			if err := r.walker().document(doc); err != nil {
+				return err
+			}
+			r.doc = nil
+		}
 		if loader.isOpenAPI31OrLater(doc) && component.siblingErr != nil {
 			return fmt.Errorf("the fields next to $ref %q are not a schema: %w", ref, component.siblingErr)
 		}
@@ -1213,9 +1238,28 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 				return err
 			}
 		}
-		if !loader.shouldVisitRef("Schema", ref, func(value any) {
+		var target *SchemaRef
+		var uri *url.URL
+		if loader.resources != nil && loader.isOpenAPI31OrLater(doc) {
+			target, uri, err = loader.resources.lookup(component, documentPath)
+			if err != nil {
+				return err
+			}
+			if target == nil && uri != nil {
+				// A local reference remains subject to the ordinary reader policy.
+				documentPath = loader.resources.bases[component]
+			}
+		}
+		key := ref
+		if uri != nil {
+			key = uri.String()
+		}
+		if !loader.shouldVisitRef("Schema", key, func(value any) {
 			component.Value = value.(*Schema)
-			refPath, _ := loader.resolveRefPath(ref, documentPath)
+			refPath := uri
+			if refPath == nil {
+				refPath, _ = loader.resolveRefPath(ref, documentPath)
+			}
 			component.setRefPath(refPath)
 			// A $ref reached again while its target is still being resolved is
 			// filled in here when the cycle unwinds, which can overwrite a value
@@ -1224,11 +1268,25 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 		}) {
 			return nil
 		}
-		loader.visitRef("Schema", ref)
-		if isSingleRefElement(ref) {
+		loader.visitRef("Schema", key)
+		if target != nil {
+			if err := loader.resolveSchemaRef(doc, target, documentPath, visited); err != nil {
+				return err
+			}
+			component.Value = target.Value
+			component.setRefPath(uri)
+		} else if isSingleRefElement(ref) {
 			var resolved SchemaRef
 			if documentPath, err = loader.loadSingleElementFromURI(ref, documentPath, &resolved); err != nil {
 				return err
+			}
+			if loader.isOpenAPI31OrLater(doc) {
+				parent := loader.resources
+				defer func() { loader.resources = parent }()
+				loader.resources = &schemaResources{location: documentPath}
+				if err := loader.resources.walker().schemaRef("", &resolved); err != nil {
+					return err
+				}
 			}
 			if strings.HasPrefix(resolved.Ref, "#") {
 				// Local fragments belong to the referenced file, not the referring document.
@@ -1262,7 +1320,7 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 				component.setRefPath(resolved.RefPath())
 			}
 		}
-		defer loader.unvisitRef("Schema", ref, component.Value)
+		defer loader.unvisitRef("Schema", key, component.Value)
 
 		// OAS 3.1 / JSON Schema 2020-12: apply sibling keywords from the original schema
 		// object on top of the resolved $ref value. In 3.1, siblings are not ignored —
@@ -1270,6 +1328,9 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 		// Only apply for OAS 3.1+ — in 3.0 $ref replaces its entire object and siblings
 		// are (validly) ignored.
 		component.applyRefSiblings(loader.isOpenAPI31OrLater(doc))
+		if target != nil {
+			return nil // The resource and any sibling schemas were resolved above.
+		}
 	}
 	value := component.Value
 	if value == nil {
