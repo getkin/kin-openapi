@@ -1,6 +1,7 @@
 package openapi3
 
 import (
+	"cmp"
 	"context"
 	"net/url"
 	"path"
@@ -370,12 +371,14 @@ func (doc *T) derefSchemaRef(s *SchemaRef, refNameResolver RefNameResolver, pare
 	if s == nil {
 		return
 	}
-	// The component walk visits a local reference's target in its own
-	// document context. Following an alias first can mark an external
-	// schema visited before its nested references are internalized.
-	if !parentIsExternal && strings.HasPrefix(s.Ref, "#/components/schemas/") {
-		doc.derefSchema(s.sibling, refNameResolver, false)
-		return
+	// Leave a shared target to its component so it is visited in the
+	// right document. Whole-file references can resolve to separate
+	// copies, each of which needs its own walk.
+	if name, ok := strings.CutPrefix(s.Ref, "#/components/schemas/"); ok && !parentIsExternal && doc.Components != nil {
+		if component := doc.Components.Schemas[name]; component != nil && component.Value == cmp.Or(s.target, s.Value) {
+			doc.derefSchema(s.sibling, refNameResolver, false)
+			return
+		}
 	}
 	isExternal = doc.addSchemaToSpec(s, refNameResolver, parentIsExternal)
 	if s.target == nil {
