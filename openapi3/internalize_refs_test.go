@@ -443,6 +443,57 @@ components:
 	}
 }
 
+func TestInternalizeRefsSchemaNameCollision(t *testing.T) {
+	t.Parallel()
+
+	root := []byte(`openapi: 3.0.3
+info: {title: t, version: '1'}
+paths: {}
+components:
+  schemas:
+    Alias: {$ref: '#/components/schemas/Order'}
+    Order: {$ref: 'external.yaml#/components/schemas/Order'}
+    external_ID: {type: boolean}
+    external_ID_2: {type: integer}
+    ns_external_ID_3: {type: boolean}
+`)
+	other := []byte(`components:
+  schemas:
+    Order:
+      type: object
+      properties:
+        id: {$ref: '#/components/schemas/ID'}
+        other: {$ref: '#/components/schemas/ID'}
+    ID: {type: string}
+`)
+
+	for name, resolver := range map[string]openapi3.RefNameResolver{
+		"default": nil,
+		"prefix": func(doc *openapi3.T, ref openapi3.ComponentRef) string {
+			return "ns_" + openapi3.DefaultRefNameResolver(doc, ref)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc, err := newTwoDocLoader(root, other).LoadFromDataWithPath(root, fuzzRootURL)
+			require.NoError(t, err)
+			doc.InternalizeRefs(t.Context(), resolver)
+			data, err := doc.MarshalJSON()
+			require.NoError(t, err)
+			strict := openapi3.NewLoader()
+			reloaded, err := strict.LoadFromData(data)
+			require.NoError(t, err)
+			schemas := reloaded.Components.Schemas
+			require.True(t, schemas["external_ID"].Value.Type.Is("boolean"))
+			require.True(t, schemas["external_ID_2"].Value.Type.Is("integer"))
+			for _, name := range []string{"Alias", "Order"} {
+				props := schemas[name].Value.Properties
+				require.True(t, props["id"].Value.Type.Is("string"), name)
+				require.Equal(t, props["id"].Ref, props["other"].Ref)
+			}
+		})
+	}
+}
+
 func TestInternalizeRefsAliasOfWholeFile(t *testing.T) {
 	t.Parallel()
 
@@ -471,4 +522,42 @@ components:
 	strict := openapi3.NewLoader()
 	_, err = strict.LoadFromData(data)
 	require.NoError(t, err)
+}
+
+func TestInternalizeRefsWholeFileNameCollision(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	for name, data := range map[string]string{
+		"id.json": `{"type":"integer"}`,
+		"id.yaml": "type: string",
+		"root.yaml": `openapi: 3.0.3
+info: {title: t, version: '1'}
+paths: {}
+components:
+  schemas:
+    Item:
+      type: object
+      properties:
+        a: {$ref: 'id.json'}
+        b: {$ref: 'id.yaml'}
+        c: {$ref: 'id.yaml'}
+`,
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600))
+	}
+	loader := openapi3.NewLoader()
+	loader.IsExternalRefsAllowed = true
+	doc, err := loader.LoadFromFile(filepath.Join(dir, "root.yaml"))
+	require.NoError(t, err)
+	doc.InternalizeRefs(t.Context(), nil)
+	data, err := doc.MarshalJSON()
+	require.NoError(t, err)
+	strict := openapi3.NewLoader()
+	reloaded, err := strict.LoadFromData(data)
+	require.NoError(t, err)
+	props := reloaded.Components.Schemas["Item"].Value.Properties
+	require.True(t, props["a"].Value.Type.Is("integer"))
+	require.True(t, props["b"].Value.Type.Is("string"))
+	require.Equal(t, props["b"].Ref, props["c"].Ref)
 }
