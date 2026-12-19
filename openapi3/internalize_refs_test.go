@@ -434,7 +434,8 @@ components:
 	doc.InternalizeRefs(t.Context(), nil)
 	data, err := doc.MarshalJSON()
 	require.NoError(t, err)
-	reloaded, err := openapi3.NewLoader().LoadFromData(data)
+	strict := openapi3.NewLoader()
+	reloaded, err := strict.LoadFromData(data)
 	require.NoError(t, err)
 	for _, name := range []string{"Alias", "Order"} {
 		id := reloaded.Components.Schemas[name].Value.Properties["id"]
@@ -467,6 +468,7 @@ components:
 	doc.InternalizeRefs(t.Context(), nil)
 	data, err := doc.MarshalJSON()
 	require.NoError(t, err)
-	_, err = openapi3.NewLoader().LoadFromData(data)
+	strict := openapi3.NewLoader()
+	_, err = strict.LoadFromData(data)
 	require.NoError(t, err)
 }
