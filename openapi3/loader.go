@@ -1275,41 +1275,54 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 	if value == nil {
 		return nil
 	}
+	if component.Ref == "" && value.Dialect() == "" {
+		// A schema reached from outside a schema, or through a $ref into the
+		// middle of one, before the schema it is in. That schema, when it is
+		// resolved, sets the dialect of this one again.
+		value.inheritDialect(loader.documentDialect(doc))
+	}
+	// The schemas inside value are in its dialect. Those of a referenced
+	// schema have theirs from the place it is written at, and the keywords
+	// next to the $ref from the place that refers to it.
+	parent := value
+	if component.Ref != "" {
+		parent = nil
+	}
 
 	// ResolveRefs referred schemas
 	if v := value.Items; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	for _, name := range componentNames(value.Properties) {
 		v := value.Properties[name]
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	if v := value.AdditionalProperties.Schema; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	if v := value.Not; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	for _, v := range value.AllOf {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	for _, v := range value.AnyOf {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	for _, v := range value.OneOf {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
@@ -1339,70 +1352,98 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 
 	// OpenAPI 3.1 / JSON Schema 2020-12 fields
 	for _, v := range value.PrefixItems {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	if v := value.Contains; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	for _, name := range componentNames(value.PatternProperties) {
 		v := value.PatternProperties[name]
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	for _, name := range componentNames(value.DependentSchemas) {
 		v := value.DependentSchemas[name]
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	for _, name := range componentNames(value.Defs) {
 		v := value.Defs[name]
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	if v := value.PropertyNames; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	if v := value.UnevaluatedItems.Schema; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	if v := value.UnevaluatedProperties.Schema; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	if v := value.If; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	if v := value.Then; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	if v := value.Else; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 	if v := value.ContentSchema; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSubschemaRef(doc, parent, v, documentPath, visited); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// resolveSubschemaRef resolves a schema inside another. With a parent, the
+// schema is written inside it and is in its dialect unless it declares its
+// own. With none, its dialect is set elsewhere.
+func (loader *Loader) resolveSubschemaRef(doc *T, parent *Schema, component *SchemaRef, documentPath *url.URL, visited []string) error {
+	if parent != nil && component != nil {
+		// What is written at this place is the schema, or the keywords next to
+		// a $ref. The schema a $ref points to has the dialect of where it is
+		// written.
+		written := component.Value
+		if component.Ref != "" {
+			written = component.sibling
+		}
+		if written != nil {
+			written.inheritDialect(parent.Dialect())
+		}
+	}
+	return loader.resolveSchemaRef(doc, component, documentPath, visited)
+}
+
+// documentDialect returns the dialect that doc declares for its schemas, or
+// that of the document that refers to it when it is a file of bare schemas.
+func (loader *Loader) documentDialect(doc *T) string {
+	if doc.OpenAPI == "" && loader.rootDoc != nil {
+		doc = loader.rootDoc
+	}
+	return doc.JSONSchemaDialect
 }
 
 func applySecuritySchemeRefMetadata(value *SecurityScheme, component *SecuritySchemeRef, isOpenAPI31OrLater bool) {
@@ -1853,6 +1894,7 @@ func (component *SchemaRef) applyRefSiblings(isOpenAPI31OrLater bool) {
 		if !reflect.ValueOf(conjunct).IsZero() {
 			// The siblings sit in the same object as the $ref, so they share its origin.
 			conjunct.Origin = component.Origin
+			conjunct.inheritDialect(component.sibling.Dialect())
 			allOf := make(SchemaRefs, 0, len(schemaCopy.AllOf)+1)
 			allOf = append(allOf, schemaCopy.AllOf...)
 			schemaCopy.AllOf = append(allOf, &SchemaRef{Value: &conjunct})

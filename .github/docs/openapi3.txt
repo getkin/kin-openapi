@@ -3071,7 +3071,8 @@ type Schema struct {
 
 	ContentMediaType string     `json:"contentMediaType,omitempty,case:strict" yaml:"contentMediaType,omitempty"` // OpenAPI >=3.1
 	ContentEncoding  string     `json:"contentEncoding,omitempty,case:strict" yaml:"contentEncoding,omitempty"`   // OpenAPI >=3.1
-	ContentSchema    *SchemaRef `json:"contentSchema,omitempty,case:strict" yaml:"contentSchema,omitempty"`       // OpenAPI >=3.1
+	ContentSchema    *SchemaRef `json:"contentSchema,omitempty,case:strict" yaml:"contentSchema,omitempty"` // OpenAPI >=3.1
+	// Has unexported fields.
 }
     Schema is specified by OpenAPI/Swagger 3.0 standard. See
     https://github.com/OAI/OpenAPI-Specification/blob/main/versions/3.0.3.md#schema-object
@@ -3107,6 +3108,21 @@ func NewSchema() *Schema
 func NewStringSchema() *Schema
 
 func NewUUIDSchema() *Schema
+
+func (schema *Schema) Dialect() string
+    Dialect returns the URI of the JSON Schema dialect the schema is written in:
+    its own $schema, or else that of the schema it is written inside, or else
+    the jsonSchemaDialect of its document. It is empty when none of them names
+    one, and the schema is then in the Schema Object dialect of its document's
+    OpenAPI version.
+
+    A schema reached through a $ref is in the dialect of the place it is written
+    at, not of the place that refers to it. The keywords written next to a $ref
+    in OpenAPI 3.1 become an allOf entry of the referring value, and that entry
+    is in the dialect of the referring place.
+
+    The enclosing schema and the document are known to a schema that a Loader
+    resolved. For any other schema, Dialect returns the schema's own $schema.
 
 func (schema *Schema) IsEmpty() bool
     IsEmpty tells whether schema is equivalent to the empty schema `{}`.
