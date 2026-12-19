@@ -367,10 +367,17 @@ func (doc *T) addCallbackToSpec(c *CallbackRef, refNameResolver RefNameResolver,
 // derefSchemaRef moves s into the root document when it points elsewhere,
 // then does the same for the refs within the schema it holds.
 func (doc *T) derefSchemaRef(s *SchemaRef, refNameResolver RefNameResolver, parentIsExternal bool) (isExternal bool) {
-	isExternal = doc.addSchemaToSpec(s, refNameResolver, parentIsExternal)
 	if s == nil {
 		return
 	}
+	// The component walk visits a local reference's target in its own
+	// document context. Following an alias first can mark an external
+	// schema visited before its nested references are internalized.
+	if !parentIsExternal && strings.HasPrefix(s.Ref, "#/components/schemas/") {
+		doc.derefSchema(s.sibling, refNameResolver, false)
+		return
+	}
+	isExternal = doc.addSchemaToSpec(s, refNameResolver, parentIsExternal)
 	if s.target == nil {
 		doc.derefSchema(s.Value, refNameResolver, isExternal || parentIsExternal)
 		return

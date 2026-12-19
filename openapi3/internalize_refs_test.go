@@ -405,3 +405,39 @@ components:
 	require.NoError(t, err)
 	require.NoError(t, reloaded.Validate(t.Context()))
 }
+
+func TestInternalizeRefsLocalAliasOfExternalSchema(t *testing.T) {
+	t.Parallel()
+
+	// Alias sorts before Order. Visiting Order through Alias must not
+	// resolve the external document's ID against the root document.
+	root := []byte(`openapi: 3.0.3
+info: {title: t, version: '1'}
+paths: {}
+components:
+  schemas:
+    Alias: {$ref: '#/components/schemas/Order'}
+    Order: {$ref: 'other.yaml#/components/schemas/Order'}
+    ID: {type: integer}
+`)
+	other := []byte(`components:
+  schemas:
+    Order:
+      type: object
+      properties:
+        id: {$ref: '#/components/schemas/ID'}
+    ID: {type: string}
+`)
+
+	doc, err := newTwoDocLoader(root, other).LoadFromDataWithPath(root, fuzzRootURL)
+	require.NoError(t, err)
+	doc.InternalizeRefs(t.Context(), nil)
+	data, err := doc.MarshalJSON()
+	require.NoError(t, err)
+	reloaded, err := openapi3.NewLoader().LoadFromData(data)
+	require.NoError(t, err)
+	for _, name := range []string{"Alias", "Order"} {
+		id := reloaded.Components.Schemas[name].Value.Properties["id"]
+		require.True(t, id.Value.Type.Is("string"), name)
+	}
+}
