@@ -405,3 +405,70 @@ components:
 	require.NoError(t, err)
 	require.NoError(t, reloaded.Validate(t.Context()))
 }
+
+func TestInternalizeRefsLocalAliasOfExternalSchema(t *testing.T) {
+	t.Parallel()
+
+	// Alias sorts before Order. Visiting Order through Alias must not
+	// resolve the external document's ID against the root document.
+	root := []byte(`openapi: 3.0.3
+info: {title: t, version: '1'}
+paths: {}
+components:
+  schemas:
+    Alias: {$ref: '#/components/schemas/Order'}
+    Order: {$ref: 'other.yaml#/components/schemas/Order'}
+    ID: {type: integer}
+`)
+	other := []byte(`components:
+  schemas:
+    Order:
+      type: object
+      properties:
+        id: {$ref: '#/components/schemas/ID'}
+    ID: {type: string}
+`)
+
+	doc, err := newTwoDocLoader(root, other).LoadFromDataWithPath(root, fuzzRootURL)
+	require.NoError(t, err)
+	doc.InternalizeRefs(t.Context(), nil)
+	data, err := doc.MarshalJSON()
+	require.NoError(t, err)
+	strict := openapi3.NewLoader()
+	reloaded, err := strict.LoadFromData(data)
+	require.NoError(t, err)
+	for _, name := range []string{"Alias", "Order"} {
+		id := reloaded.Components.Schemas[name].Value.Properties["id"]
+		require.True(t, id.Value.Type.Is("string"), name)
+	}
+}
+
+func TestInternalizeRefsAliasOfWholeFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "order.yaml"), []byte(`type: object
+properties:
+  id: {$ref: 'id.yaml'}
+`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "id.yaml"), []byte("type: string"), 0o644))
+	root := []byte(`openapi: 3.0.3
+info: {title: t, version: '1'}
+paths: {}
+components:
+  schemas:
+    Alias: {$ref: '#/components/schemas/Order'}
+    Order: {$ref: 'order.yaml'}
+`)
+	loader := openapi3.NewLoader()
+	loader.IsExternalRefsAllowed = true
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "root.yaml"), root, 0o644))
+	doc, err := loader.LoadFromFile(filepath.Join(dir, "root.yaml"))
+	require.NoError(t, err)
+	doc.InternalizeRefs(t.Context(), nil)
+	data, err := doc.MarshalJSON()
+	require.NoError(t, err)
+	strict := openapi3.NewLoader()
+	_, err = strict.LoadFromData(data)
+	require.NoError(t, err)
+}

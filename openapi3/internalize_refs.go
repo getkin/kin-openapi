@@ -1,6 +1,7 @@
 package openapi3
 
 import (
+	"cmp"
 	"context"
 	"net/url"
 	"path"
@@ -367,10 +368,19 @@ func (doc *T) addCallbackToSpec(c *CallbackRef, refNameResolver RefNameResolver,
 // derefSchemaRef moves s into the root document when it points elsewhere,
 // then does the same for the refs within the schema it holds.
 func (doc *T) derefSchemaRef(s *SchemaRef, refNameResolver RefNameResolver, parentIsExternal bool) (isExternal bool) {
-	isExternal = doc.addSchemaToSpec(s, refNameResolver, parentIsExternal)
 	if s == nil {
 		return
 	}
+	// Leave a shared target to its component so it is visited in the
+	// right document. Whole-file references can resolve to separate
+	// copies, each of which needs its own walk.
+	if name, ok := strings.CutPrefix(s.Ref, "#/components/schemas/"); ok && !parentIsExternal && doc.Components != nil {
+		if component := doc.Components.Schemas[name]; component != nil && component.Value == cmp.Or(s.target, s.Value) {
+			doc.derefSchema(s.sibling, refNameResolver, false)
+			return
+		}
+	}
+	isExternal = doc.addSchemaToSpec(s, refNameResolver, parentIsExternal)
 	if s.target == nil {
 		doc.derefSchema(s.Value, refNameResolver, isExternal || parentIsExternal)
 		return
