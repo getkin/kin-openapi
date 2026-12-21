@@ -96,6 +96,18 @@ func TestContent_Get(t *testing.T) {
 			want:    nil,
 		},
 		{
+			name:    "empty subtype",
+			content: content,
+			mime:    "application/",
+			want:    nil,
+		},
+		{
+			name:    "empty type before slash",
+			content: content,
+			mime:    "/json",
+			want:    nil,
+		},
+		{
 			name:    "missing mime type",
 			content: content,
 			mime:    "",

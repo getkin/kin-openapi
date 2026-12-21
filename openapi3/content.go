@@ -88,8 +88,8 @@ func (content Content) Get(mime string) *MediaType {
 	if v := content.lookup(base); v != nil {
 		return v
 	}
-	typ, _, ok := strings.Cut(base, "/")
-	if !ok {
+	typ, subtype, ok := strings.Cut(base, "/")
+	if !ok || typ == "" || subtype == "" {
 		// Not a valid media type: do not let it resolve to a wildcard.
 		return nil
 	}
