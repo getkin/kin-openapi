@@ -472,3 +472,41 @@ components:
 	_, err = strict.LoadFromData(data)
 	require.NoError(t, err)
 }
+
+// A schema moved from a document in another dialect keeps that dialect.
+func TestInternalizeRefsKeepsDialect(t *testing.T) {
+	const (
+		draft07 = "http://json-schema.org/draft-07/schema#"
+		draft19 = "https://json-schema.org/draft/2019-09/schema"
+	)
+	root := []byte(`{"openapi":"3.1.0","info":{"title":"t","version":"1"},"jsonSchemaDialect":"` + draft07 + `",
+		"paths":{"/a":{"get":{"parameters":[{"$ref":"d.yml#/components/parameters/P"}],"responses":{"200":{"$ref":"d.yml#/components/responses/R"}}}}},
+		"components":{"schemas":{"A":{"$ref":"d.yml#/components/schemas/B"},"Local":{"type":"string"}}}}`)
+	other := []byte(`{"openapi":"3.1.0","info":{"title":"t","version":"1"},"jsonSchemaDialect":"` + draft19 + `","paths":{},
+		"components":{
+			"schemas":{"B":{"properties":{"p":{"type":"string"}}},"C":{"type":"integer"},"Any":true},
+			"parameters":{"P":{"name":"p","in":"query","schema":{"type":"string"}}},
+			"responses":{"R":{"description":"d","content":{
+				"application/json":{"schema":{"items":{"$ref":"#/components/schemas/C"}}},
+				"text/plain":{"schema":{"$ref":"#/components/schemas/Any"}}}}}}}`)
+
+	doc, err := newTwoDocLoader(root, other).LoadFromDataWithPath(root, fuzzRootURL)
+	require.NoError(t, err)
+	doc.InternalizeRefs(t.Context(), nil)
+
+	data, err := doc.MarshalJSON()
+	require.NoError(t, err)
+	strict := openapi3.NewLoader()
+	reloaded, err := strict.LoadFromData(data)
+	require.NoError(t, err)
+	require.NoError(t, reloaded.Validate(t.Context()))
+
+	schemas := reloaded.Components.Schemas
+	require.Equal(t, draft19, schemas["A"].Value.SchemaDialect)
+	require.Equal(t, draft19, schemas["d_C"].Value.SchemaDialect)
+	require.Empty(t, schemas["Local"].Value.SchemaDialect)
+	require.NotNil(t, schemas["d_Any"].Value.Always)
+	require.Equal(t, draft19, reloaded.Components.Parameters["d_P"].Value.Schema.Value.SchemaDialect)
+	response := reloaded.Components.Responses["d_R"].Value
+	require.Equal(t, draft19, response.Content["application/json"].Schema.Value.SchemaDialect)
+}
