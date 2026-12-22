@@ -679,19 +679,18 @@ func fromV3AdditionalProperties(from openapi3.AdditionalProperties) openapi3.Add
 }
 
 // convertAdditionalPropertiesRefs returns a copy of from in which every
-// reference, however deeply nested, is rewritten by convert. The schema of
-// additionalProperties is of the same type in both versions, so its references
-// are all there is to convert. When stripV3Only is set, the anyOf, oneOf and
-// not keywords are dropped at every level: OpenAPI 2.0 does not allow them,
-// they were only introduced in OpenAPI 3.
-func convertAdditionalPropertiesRefs(from openapi3.AdditionalProperties, convert func(string) string, stripV3Only bool) openapi3.AdditionalProperties {
+// reference, however deeply nested, is rewritten by convert and every inline
+// schema spells nullable the way the target version does. When toV2 is set, the
+// anyOf, oneOf and not keywords are dropped at every level: OpenAPI 2.0 does not
+// allow them, they were only introduced in OpenAPI 3.
+func convertAdditionalPropertiesRefs(from openapi3.AdditionalProperties, convert func(string) string, toV2 bool) openapi3.AdditionalProperties {
 	return openapi3.AdditionalProperties{
 		Has:    from.Has,
-		Schema: convertRefsInV3SchemaRef(from.Schema, convert, stripV3Only),
+		Schema: convertRefsInV3SchemaRef(from.Schema, convert, toV2),
 	}
 }
 
-func convertRefsInV3SchemaRef(from *openapi3.SchemaRef, convert func(string) string, stripV3Only bool) *openapi3.SchemaRef {
+func convertRefsInV3SchemaRef(from *openapi3.SchemaRef, convert func(string) string, toV2 bool) *openapi3.SchemaRef {
 	if from == nil {
 		return nil
 	}
@@ -705,36 +704,60 @@ func convertRefsInV3SchemaRef(from *openapi3.SchemaRef, convert func(string) str
 	if to.Value != nil {
 		v := *from.Value
 		to.Value = &v
-		v.Items = convertRefsInV3SchemaRef(v.Items, convert, stripV3Only)
-		if stripV3Only {
+		convertNullable(&v, toV2)
+		v.Items = convertRefsInV3SchemaRef(v.Items, convert, toV2)
+		if toV2 {
 			v.Not = nil
 			v.AnyOf = nil
 			v.OneOf = nil
 		} else {
-			v.Not = convertRefsInV3SchemaRef(v.Not, convert, stripV3Only)
-			v.AnyOf = convertRefsInV3SchemaRefs(v.AnyOf, convert, stripV3Only)
-			v.OneOf = convertRefsInV3SchemaRefs(v.OneOf, convert, stripV3Only)
+			v.Not = convertRefsInV3SchemaRef(v.Not, convert, toV2)
+			v.AnyOf = convertRefsInV3SchemaRefs(v.AnyOf, convert, toV2)
+			v.OneOf = convertRefsInV3SchemaRefs(v.OneOf, convert, toV2)
 		}
-		v.AllOf = convertRefsInV3SchemaRefs(v.AllOf, convert, stripV3Only)
+		v.AllOf = convertRefsInV3SchemaRefs(v.AllOf, convert, toV2)
 		if v.Properties != nil {
 			properties := make(openapi3.Schemas, len(v.Properties))
 			for name, property := range v.Properties {
-				properties[name] = convertRefsInV3SchemaRef(property, convert, stripV3Only)
+				properties[name] = convertRefsInV3SchemaRef(property, convert, toV2)
 			}
 			v.Properties = properties
 		}
-		v.AdditionalProperties = convertAdditionalPropertiesRefs(v.AdditionalProperties, convert, stripV3Only)
+		v.AdditionalProperties = convertAdditionalPropertiesRefs(v.AdditionalProperties, convert, toV2)
 	}
 	return &to
 }
 
-func convertRefsInV3SchemaRefs(from openapi3.SchemaRefs, convert func(string) string, stripV3Only bool) openapi3.SchemaRefs {
+// convertNullable replaces x-nullable with nullable in schema, or the other way
+// around when toV2 is set. The extensions are copied before they are changed:
+// they are shared with the document being converted.
+func convertNullable(schema *openapi3.Schema, toV2 bool) {
+	if toV2 {
+		if schema.PermitsNull() {
+			extensions := maps.Clone(schema.Extensions)
+			if extensions == nil {
+				extensions = make(map[string]any)
+			}
+			extensions["x-nullable"] = true
+			schema.Extensions = extensions
+		}
+		schema.Nullable = false
+		return
+	}
+	if nullable, ok := schema.Extensions["x-nullable"].(bool); ok {
+		schema.Nullable = nullable
+		schema.Extensions = maps.Clone(schema.Extensions)
+		delete(schema.Extensions, "x-nullable")
+	}
+}
+
+func convertRefsInV3SchemaRefs(from openapi3.SchemaRefs, convert func(string) string, toV2 bool) openapi3.SchemaRefs {
 	if from == nil {
 		return nil
 	}
 	to := make(openapi3.SchemaRefs, len(from))
 	for i, schemaRef := range from {
-		to[i] = convertRefsInV3SchemaRef(schemaRef, convert, stripV3Only)
+		to[i] = convertRefsInV3SchemaRef(schemaRef, convert, toV2)
 	}
 	return to
 }
