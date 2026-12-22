@@ -1322,6 +1322,24 @@ func constraintTypes(schema *openapi3.SchemaRef) []string {
 	return typs
 }
 
+// parseLargeInteger returns a base 10 integer that does not fit an int64 as a
+// json.Number, which is how the JSON body decoder represents numbers. It checks
+// every digit, as strconv.ParseInt stops reading its input once out of range.
+func parseLargeInteger(raw string) (json.Number, bool) {
+	sign, digits := "", raw
+	switch {
+	case strings.HasPrefix(raw, "-"):
+		sign, digits = "-", raw[1:]
+	case strings.HasPrefix(raw, "+"):
+		digits = raw[1:]
+	}
+	if strings.ContainsFunc(digits, func(r rune) bool { return r < '0' || r > '9' }) {
+		return "", false
+	}
+	// JSON numbers have no leading zeros
+	return json.Number(sign + strings.TrimLeft(digits, "0")), true
+}
+
 func parsePrimitiveCase(raw string, schema *openapi3.SchemaRef, typ string) (any, error) {
 	switch typ {
 	case "integer":
@@ -1334,6 +1352,12 @@ func parsePrimitiveCase(raw string, schema *openapi3.SchemaRef, typ string) (any
 		}
 		v, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {
+			// Only the int64 format bounds an integer to the int64 range.
+			if schema.Value.Format != "int64" && errors.Is(err, strconv.ErrRange) {
+				if v, ok := parseLargeInteger(raw); ok {
+					return v, nil
+				}
+			}
 			return nil, &ParseError{Kind: KindInvalidFormat, Value: raw, Reason: "an invalid " + typ, Cause: err.(*strconv.NumError).Err}
 		}
 		return v, nil
