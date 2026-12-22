@@ -1125,6 +1125,7 @@ func FromV3SchemaRef(schema *openapi3.SchemaRef, components *openapi3.Components
 		Properties:           make(openapi2.Schemas),
 		AllOf:                make(openapi2.SchemaRefs, len(schema.Value.AllOf)),
 		AdditionalProperties: fromV3AdditionalProperties(schema.Value.AdditionalProperties),
+		Discriminator:        fromV3Discriminator(schema.Value),
 	}
 
 	if v := schema.Value.Items; v != nil {
@@ -1157,6 +1158,30 @@ func FromV3SchemaRef(schema *openapi3.SchemaRef, components *openapi3.Components
 		Extensions: schema.Extensions,
 		Value:      v2Schema,
 	}, nil
+}
+
+// fromV3Discriminator returns the name of the property that tells the schemas
+// built on this one apart, or "" when the discriminator has no counterpart in
+// Swagger 2.0. There the property's value is the name of a definition, so a
+// mapping can't give a schema another name. And a property that only the
+// members of a oneOf or an anyOf have goes away with them. Whether the property
+// is required is not checked, as ToV3SchemaRef doesn't either.
+func fromV3Discriminator(schema *openapi3.Schema) string {
+	discriminator := schema.Discriminator
+	if discriminator == nil {
+		return ""
+	}
+	for name, target := range discriminator.Mapping {
+		if target.Ref != name && target.Ref != "#/components/schemas/"+name {
+			return ""
+		}
+	}
+	if len(schema.OneOf) != 0 || len(schema.AnyOf) != 0 {
+		if _, ok := schema.Properties[discriminator.PropertyName]; !ok {
+			return ""
+		}
+	}
+	return discriminator.PropertyName
 }
 
 func FromV3SecurityRequirements(requirements openapi3.SecurityRequirements) openapi2.SecurityRequirements {
