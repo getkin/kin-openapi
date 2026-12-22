@@ -1149,6 +1149,7 @@ func FromV3SchemaRef(schema *openapi3.SchemaRef, components *openapi3.Components
 		Properties:           make(openapi2.Schemas),
 		AllOf:                make(openapi2.SchemaRefs, len(schema.Value.AllOf)),
 		AdditionalProperties: fromV3AdditionalProperties(schema.Value.AdditionalProperties),
+		Discriminator:        fromV3Discriminator(schema.Value),
 	}
 
 	if v := schema.Value.Items; v != nil {
@@ -1181,6 +1182,30 @@ func FromV3SchemaRef(schema *openapi3.SchemaRef, components *openapi3.Components
 		Extensions: schema.Extensions,
 		Value:      v2Schema,
 	}, nil
+}
+
+// fromV3Discriminator returns the name of the property that tells the schemas
+// built on this one apart, or "" when the discriminator has no counterpart in
+// Swagger 2.0. There the property's value is the name of a definition, so a
+// mapping can't give a schema another name. And a property that only the
+// members of a oneOf or an anyOf have goes away with them. Whether the property
+// is required is not checked, as ToV3SchemaRef doesn't either.
+func fromV3Discriminator(schema *openapi3.Schema) string {
+	discriminator := schema.Discriminator
+	if discriminator == nil {
+		return ""
+	}
+	for name, target := range discriminator.Mapping {
+		if target.Ref != name && target.Ref != "#/components/schemas/"+name {
+			return ""
+		}
+	}
+	if len(schema.OneOf) != 0 || len(schema.AnyOf) != 0 {
+		if _, ok := schema.Properties[discriminator.PropertyName]; !ok {
+			return ""
+		}
+	}
+	return discriminator.PropertyName
 }
 
 func FromV3SecurityRequirements(requirements openapi3.SecurityRequirements) openapi2.SecurityRequirements {
@@ -1395,6 +1420,18 @@ func fromV3ResponseExampleProduces(responses map[string]*openapi3.ResponseRef, c
 		if json := response.Content["application/json"]; json != nil && json.Schema != nil {
 			hasJSONSchema = true
 		}
+		// A response that documents no JSON keeps its schema, so name the
+		// media types it is written under: the conversion would otherwise
+		// read it back as JSON, the implied default.
+		for mime, mediaType := range response.Content {
+			if mime == "application/json" || mediaType == nil || mediaType.Schema == nil {
+				continue
+			}
+			if mediaTypes == nil {
+				mediaTypes = make(map[string]struct{})
+			}
+			mediaTypes[mime] = struct{}{}
+		}
 		for mime := range directResponseExamples(response.Content) {
 			if mediaTypes == nil {
 				mediaTypes = make(map[string]struct{})
@@ -1408,6 +1445,24 @@ func fromV3ResponseExampleProduces(responses map[string]*openapi3.ResponseRef, c
 		mediaTypes["application/json"] = struct{}{}
 	}
 	return slices.Sorted(maps.Keys(mediaTypes))
+}
+
+// responseSchemaMediaType names the media type a Swagger 2 response takes its
+// schema from, and returns it. OpenAPI 3 gives a response one schema per media
+// type where Swagger 2 gives it a single schema, so one of them has to be
+// picked: application/json when it has a schema, as the implied default of a
+// document that declares no produces, and otherwise the first media type that
+// has one, in a stable order so that conversion stays deterministic.
+func responseSchemaMediaType(content openapi3.Content) (string, *openapi3.MediaType) {
+	if mediaType := content["application/json"]; mediaType != nil && mediaType.Schema != nil {
+		return "application/json", mediaType
+	}
+	for _, mime := range slices.Sorted(maps.Keys(content)) {
+		if mediaType := content[mime]; mediaType != nil && mediaType.Schema != nil {
+			return mime, mediaType
+		}
+	}
+	return "", nil
 }
 
 // directResponseExamples visits only examples that Swagger can represent
@@ -1602,10 +1657,8 @@ func FromV3Response(ref *openapi3.ResponseRef, components *openapi3.Components) 
 		Description: description,
 		Extensions:  stripNonExtensions(response.Extensions),
 	}
-	if content := response.Content; content != nil {
-		if ct := content["application/json"]; ct != nil {
-			result.Schema, _ = FromV3SchemaRef(ct.Schema, components)
-		}
+	if _, mediaType := responseSchemaMediaType(response.Content); mediaType != nil {
+		result.Schema, _ = FromV3SchemaRef(mediaType.Schema, components)
 	}
 	for mime, example := range directResponseExamples(response.Content) {
 		if result.Examples == nil {
