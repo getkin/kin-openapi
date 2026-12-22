@@ -778,7 +778,11 @@ func (d *urlValuesDecoder) DecodeObject(param string, sm *openapi3.Serialization
 		return nil, false, err
 	}
 
-	found := sm.Style == "deepObject" && len(props) > 0 && decodesAdditionalProperties(schema.Value)
+	// form with explode=true reads every query parameter, so len(props) > 0
+	// does not show that this parameter was sent. All other query object
+	// styles read only this parameter's own query keys.
+	ownsProps := sm.Style != "form" || !sm.Explode
+	found := ownsProps && len(props) > 0 && decodesAdditionalProperties(schema.Value)
 	for propName := range schema.Value.Properties {
 		if _, ok := props[propName]; ok {
 			found = true
