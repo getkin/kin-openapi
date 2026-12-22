@@ -358,6 +358,10 @@ func decodeValueGuarded(dec valueDecoder, param string, sm *openapi3.Serializati
 			decodeFn = func(param string, sm *openapi3.SerializationMethod, schema *openapi3.SchemaRef) (any, bool, error) {
 				return dec.DecodeObject(param, sm, schema)
 			}
+		case isNullableArray(schema.Value):
+			decodeFn = func(param string, sm *openapi3.SerializationMethod, schema *openapi3.SchemaRef) (any, bool, error) {
+				return decodeNullableArray(dec, param, sm, schema)
+			}
 		default:
 			decodeFn = dec.DecodePrimitive
 		}
@@ -380,6 +384,40 @@ func decodeValueGuarded(dec valueDecoder, param string, sm *openapi3.Serializati
 		return nil, found, errors.New("unsupported decoder")
 	}
 	return nil, found, nil
+}
+
+// isNullableArray reports whether schema is of type [array, "null"], in any
+// order, and describes the array's items itself.
+func isNullableArray(schema *openapi3.Schema) bool {
+	return len(schema.Type.Slice()) == 2 && schema.Type.Includes("array") && schema.Type.IncludesNull() &&
+		schema.Items != nil && schema.Items.Value != nil &&
+		len(schema.AllOf)+len(schema.AnyOf)+len(schema.OneOf) == 0
+}
+
+// decodeNullableArray decodes an empty value as null, and any other one as an array.
+func decodeNullableArray(dec valueDecoder, param string, sm *openapi3.SerializationMethod, schema *openapi3.SchemaRef) (any, bool, error) {
+	primitiveSM := sm
+	if sm.Style == openapi3.SerializationPipeDelimited || sm.Style == openapi3.SerializationSpaceDelimited {
+		// These styles only tell how to separate items.
+		primitiveSM = &openapi3.SerializationMethod{Style: openapi3.SerializationForm}
+	}
+	if value, found, err := dec.DecodePrimitive(param, primitiveSM, schema); err == nil {
+		return value, found, nil
+	}
+
+	res, found, err := dec.DecodeArray(param, sm, schema)
+	if _, ok := err.(*ParseError); found && err != nil && !ok {
+		// Form bodies drop a property on any other type of error.
+		err = &ParseError{Kind: KindInvalidFormat, Cause: err}
+	}
+	if len(res) == 0 {
+		if found && err == nil {
+			// One item without a value must not turn the whole array into a valid null.
+			err = &ParseError{Kind: KindInvalidFormat, Reason: "an array item has no value"}
+		}
+		return nil, found, err
+	}
+	return res, found, err
 }
 
 // pathParamDecoder decodes values of path parameters.
@@ -1085,8 +1123,11 @@ func buildResObj(params map[string]any, parentKeys []string, key string, schema 
 		mapKeys = append(mapKeys, key)
 	}
 
+	value, _ := deepGet(params, mapKeys...)
+	_, isMap := value.(map[string]any)
+
 	switch {
-	case schema.Value.Type.Is("array"):
+	case schema.Value.Type.Is("array"), isMap && isNullableArray(schema.Value):
 		if schema.Value.Items == nil || schema.Value.Items.Value == nil {
 			return nil, &ParseError{path: pathFromKeys(mapKeys), Kind: KindOther, Reason: "array items schema is required"}
 		}
