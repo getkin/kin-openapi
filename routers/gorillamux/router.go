@@ -44,6 +44,9 @@ type srv struct {
 
 var singleVariableMatcher = regexp.MustCompile(`^\{([^{}]+)\}$`)
 
+// hostVariableMatcher finds a bare {name} in a gorilla/mux host template.
+var hostVariableMatcher = regexp.MustCompile(`\{([^{}:]+)\}`)
+
 // TODO: Handle/HandlerFunc + ServeHTTP (When there is a match, the route variables can be retrieved calling mux.Vars(request))
 
 // NewRouter creates a gorilla/mux router.
@@ -118,7 +121,7 @@ func newMuxRoute(muxRouter *mux.Router, path, host string, schemes []string) (mu
 		muxRoute.Schemes(schemes...)
 	}
 	if host != "" {
-		muxRoute.Host(host)
+		muxRoute.Host(relaxHostVariables(host))
 	}
 	return muxRoute, muxRoute.GetError()
 }
@@ -228,6 +231,20 @@ func newSrv(serverURL string, server *openapi3.Server, varsUpdater varsf) (srv, 
 		varsUpdater: varsUpdater,
 	}
 	return svr, nil
+}
+
+// relaxHostVariables widens each bare {name} in a host template to
+// {name:[^/]+}. gorilla/mux's own default for a host variable is [^.]+,
+// which cannot match a server variable value containing a dot, while
+// openapi3.Server.MatchRawURL, which the legacy router uses, takes a
+// variable up to the next literal character or '/'. A host such as
+// "http://example.{v}" with a request to "http://example.a.b/items" then
+// matched on the legacy router and not on this one (#1485).
+func relaxHostVariables(host string) string {
+	if !strings.Contains(host, "{") {
+		return host
+	}
+	return hostVariableMatcher.ReplaceAllString(host, `{$1:[^/]+}`)
 }
 
 // Magic strings that temporarily replace "{}" so net/url.Parse() works
