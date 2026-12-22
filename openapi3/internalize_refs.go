@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 )
 
@@ -559,13 +560,44 @@ func (doc *T) derefPaths(paths map[string]*PathItem, refNameResolver RefNameReso
 	}
 }
 
+// Keep generated schema names unique for one pass. Different files can
+// produce the same name, and the root may already use it for another schema.
+func newInternalizeRefNameResolver() RefNameResolver {
+	names := make(map[string]string)
+	return func(doc *T, ref ComponentRef) string {
+		s, ok := ref.(*SchemaRef)
+		if !ok {
+			return DefaultRefNameResolver(doc, ref)
+		}
+		// Whole-file refs may resolve to separate copies of the same schema.
+		key := s.RefPath().String()
+		if name, ok := names[key]; ok {
+			return name
+		}
+		base := DefaultRefNameResolver(doc, ref)
+		name := base
+		if doc.Components != nil {
+			for i := 2; ; i++ {
+				existing, used := doc.Components.Schemas[name]
+				if !used || existing != nil && (existing.Value == cmp.Or(s.target, s.Value) || refersToSameDocument(existing, s)) {
+					break
+				}
+				name = base + "_" + strconv.Itoa(i)
+			}
+		}
+		names[key] = name
+		return name
+	}
+}
+
 // InternalizeRefs removes all references to external files from the spec and moves them
 // to the components section.
 //
 // refNameResolver takes in references to returns a name to store the reference under locally.
 // It MUST return a unique name for each reference type.
-// A default implementation is provided that will suffice for most use cases. See the function
-// documentation for more details.
+// With a nil resolver, generated schema names are disambiguated within
+// this call. A supplied resolver controls the final names, even when it
+// uses DefaultRefNameResolver to derive them.
 //
 // Example:
 //
@@ -574,7 +606,7 @@ func (doc *T) InternalizeRefs(ctx context.Context, refNameResolver func(*T, Comp
 	doc.resetVisited()
 
 	if refNameResolver == nil {
-		refNameResolver = DefaultRefNameResolver
+		refNameResolver = newInternalizeRefNameResolver()
 	}
 
 	if components := doc.Components; components != nil {

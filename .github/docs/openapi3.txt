@@ -4020,8 +4020,9 @@ func (doc *T) InternalizeRefs(ctx context.Context, refNameResolver func(*T, Comp
 
     refNameResolver takes in references to returns a name to store the reference
     under locally. It MUST return a unique name for each reference type.
-    A default implementation is provided that will suffice for most use cases.
-    See the function documentation for more details.
+    With a nil resolver, generated schema names are disambiguated within this
+    call. A supplied resolver controls the final names, even when it uses
+    DefaultRefNameResolver to derive them.
 
     Example:
 
