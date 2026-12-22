@@ -140,6 +140,7 @@ func TestFormDataFieldReferences(t *testing.T) {
 				"status": {"$ref": "#/components/schemas/Status"},
 				"previous": {"$ref": "#/components/schemas/Status"},
 				"avatar": {"$ref": "#/components/schemas/File"},
+				"backup": {"$ref": "#/components/schemas/File"},
 				"Photo": {"$ref": "#/components/schemas/Photo"},
 				"File": {"$ref": "#/components/schemas/File"}
 			}
@@ -163,17 +164,18 @@ func TestFormDataFieldReferences(t *testing.T) {
 		{In: "formData", Name: "status", Type: &openapi3.Types{"string"}, Enum: []any{"on", "off"}, Required: true, Extensions: map[string]any{}},
 		{In: "formData", Name: "previous", Type: &openapi3.Types{"string"}, Enum: []any{"on", "off"}, Extensions: map[string]any{}},
 		{In: "formData", Name: "avatar", Type: file, Required: true, Extensions: map[string]any{}},
+		{In: "formData", Name: "backup", Type: file, Extensions: map[string]any{}},
 		// The shared parameter is not required, this field is.
 		{In: "formData", Name: "Photo", Type: file, Required: true, Extensions: map[string]any{}},
 		{Ref: "#/parameters/File"},
 	}, doc2.Paths["/upload"].Post.Parameters)
 	require.Contains(t, doc2.Parameters, "File")
 
-	// Every reference left in the document resolves.
+	// ToV3 fails on a reference to a parameter that does not exist.
 	back, err := openapi2conv.ToV3(doc2)
 	require.NoError(t, err)
 	body := back.Paths.Value("/upload").Post.RequestBody.Value.Content["multipart/form-data"].Schema.Value
-	require.Len(t, body.Properties, 5)
+	require.Len(t, body.Properties, 6)
 	require.Equal(t, []string{"Photo", "avatar", "status"}, body.Required)
 }
 
@@ -208,4 +210,48 @@ func TestSharedFormDataParameterRoundTrip(t *testing.T) {
 
 	_, err = openapi2conv.ToV3(back)
 	require.NoError(t, err)
+}
+
+// TestSharedFormBodyKeepsSharedParameters pins that the fields of a form body
+// kept in components do not take the place of shared parameters, which
+// operations refer to by name.
+func TestSharedFormBodyKeepsSharedParameters(t *testing.T) {
+	t.Parallel()
+
+	doc3, err := openapi3.NewLoader().LoadFromData([]byte(`{
+	"openapi": "3.0.3",
+	"info": {"title": "Example", "version": "1"},
+	"paths": {"/upload": {"get": {
+		"parameters": [{"$ref": "#/components/parameters/status"}],
+		"responses": {"200": {"description": "OK"}}
+	}}},
+	"components": {
+		"parameters": {"status": {"in": "header", "name": "status", "schema": {"type": "string"}}},
+		"requestBodies": {"Form": {"content": {"multipart/form-data": {"schema": {
+			"type": "object",
+			"required": ["File"],
+			"properties": {
+				"status": {"$ref": "#/components/schemas/Status"},
+				"File": {"$ref": "#/components/schemas/File"},
+				"Photo": {"$ref": "#/components/schemas/Photo"},
+				"note": {"type": "string"}
+			}
+		}}}}},
+		"schemas": {
+			"Status": {"type": "string", "enum": ["on", "off"]},
+			"File": {"type": "string", "format": "binary"},
+			"Photo": {"type": "string", "format": "binary"}
+		}
+	}
+}`))
+	require.NoError(t, err)
+
+	doc2, err := openapi2conv.FromV3(doc3)
+	require.NoError(t, err)
+
+	require.Len(t, doc2.Parameters, 4)
+	require.Equal(t, "header", doc2.Parameters["status"].In)
+	require.False(t, doc2.Parameters["File"].Required)
+	require.Equal(t, "Photo", doc2.Parameters["Photo"].Name)
+	require.Equal(t, "formData", doc2.Parameters["note"].In)
 }

@@ -927,7 +927,14 @@ func FromV3(doc3 *openapi3.T) (*openapi2.T, error) {
 		}
 		if len(formDataParameters) != 0 {
 			for _, param := range formDataParameters {
-				doc2.Parameters[param.Name] = param
+				// A reference has no name, and what it points at is there already.
+				if param.Ref != "" {
+					continue
+				}
+				// Operations may refer to a shared parameter of this name.
+				if _, ok := doc2.Parameters[param.Name]; !ok {
+					doc2.Parameters[param.Name] = param
+				}
 			}
 		} else if len(bodyOrRefParameters) != 0 {
 			for _, param := range bodyOrRefParameters {
