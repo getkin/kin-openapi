@@ -971,7 +971,7 @@ func fromV3RequestBodies(name string, requestBodyRef *openapi3.RequestBodyRef, c
 	consumes map[string]struct{},
 	err error,
 ) {
-	if ref := requestBodyRef.Ref; ref != "" {
+	if ref := requestBodyRef.Ref; ref != "" && isSharedBodyParameter(requestBodyRef.Value) {
 		bodyOrRefParameters = append(bodyOrRefParameters, &openapi2.Parameter{Ref: FromV3Ref(ref)})
 		return
 	}
@@ -983,7 +983,7 @@ func fromV3RequestBodies(name string, requestBodyRef *openapi3.RequestBodyRef, c
 				consumes = make(map[string]struct{})
 			}
 			consumes[contentType] = struct{}{}
-			if contentType == "application/x-www-form-urlencoded" || contentType == "multipart/form-data" {
+			if isFormContentType(contentType) {
 				formParameters = FromV3RequestBodyFormData(mediaType)
 				continue
 			}
@@ -1002,6 +1002,30 @@ func fromV3RequestBodies(name string, requestBodyRef *openapi3.RequestBodyRef, c
 		}
 	}
 	return
+}
+
+// isSharedBodyParameter reports whether FromV3 keeps a request body from
+// components as one parameter under the body's name, which operations can refer
+// to. It doesn't when the body is a form, as each of its fields is a parameter
+// of its own, or when the body has no content.
+func isSharedBodyParameter(body *openapi3.RequestBody) bool {
+	if body == nil {
+		return true
+	}
+	var hasOtherContent bool
+	for contentType, mediaType := range body.Content {
+		if !isFormContentType(contentType) {
+			hasOtherContent = true
+		} else if mediaType != nil && mediaType.Schema != nil && mediaType.Schema.Value != nil &&
+			len(mediaType.Schema.Value.Properties) != 0 {
+			return false
+		}
+	}
+	return hasOtherContent
+}
+
+func isFormContentType(contentType string) bool {
+	return contentType == "application/x-www-form-urlencoded" || contentType == "multipart/form-data"
 }
 
 func FromV3Schemas(schemas map[string]*openapi3.SchemaRef, components *openapi3.Components) (map[string]*openapi2.SchemaRef, map[string]*openapi2.Parameter) {
@@ -1233,6 +1257,10 @@ nameSearch:
 
 func FromV3RequestBodyFormData(mediaType *openapi3.MediaType) openapi2.Parameters {
 	parameters := openapi2.Parameters{}
+	if mediaType == nil || mediaType.Schema == nil || mediaType.Schema.Value == nil {
+		// The schema is optional. Without one there are no fields to name.
+		return parameters
+	}
 	schema := mediaType.Schema.Value
 	for propName, schemaRef := range schema.Properties {
 		if ref := schemaRef.Ref; ref != "" {
