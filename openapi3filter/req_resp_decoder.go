@@ -1803,16 +1803,17 @@ func MultipartBodyDecoder(body io.Reader, header http.Header, schema *openapi3.S
 		}
 
 		partHeader := http.Header(part.Header)
+		var mediaType string
 		var value any
-		if _, value, err = decodeBody(part, partHeader, valueSchema, subEncFn); err != nil {
+		if mediaType, value, err = decodeBody(part, partHeader, valueSchema, subEncFn); err != nil {
 			if v, ok := err.(*ParseError); ok {
 				return nil, &ParseError{path: []any{name}, Cause: v}
 			}
 			return nil, fmt.Errorf("part %s: %w", name, err)
 		}
 
-		// Parse primitive types when no content type is explicitly provided, or the content type is set to text/plain
-		if contentType := partHeader.Get(headerCT); contentType == "" || contentType == "text/plain" {
+		// Parse primitive types when no content type is explicitly provided, or the normalized media type is text/plain
+		if mediaType == "text/plain" {
 			if value, err = parsePrimitive(value.(string), valueSchema); err != nil {
 				if v, ok := err.(*ParseError); ok {
 					return nil, &ParseError{path: []any{name}, Cause: v}
