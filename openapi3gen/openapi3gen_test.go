@@ -1063,3 +1063,54 @@ func TestCyclicRefLikeTypes(t *testing.T) {
 		})
 	}
 }
+
+// Only a struct can be handled like openapi3.SchemaRef: other kinds have no Ref and Value fields to look up.
+func TestNonStructTypesWithRefSuffix(t *testing.T) {
+	t.Parallel()
+
+	type stringRef string
+	type intRef int
+	type boolRef bool
+	type floatRef float64
+	type sliceRef []string
+	type arrayRef [2]int
+	type mapRef map[string]string
+	type interfaceRef interface{ Method() }
+
+	stringSchema := &openapi3.SchemaRef{Value: openapi3.NewStringSchema()}
+
+	for _, tc := range []struct {
+		name     string
+		typ      reflect.Type
+		expected *openapi3.Schema
+	}{
+		{"string", reflect.TypeFor[stringRef](), openapi3.NewStringSchema()},
+		{"int", reflect.TypeFor[intRef](), openapi3.NewIntegerSchema()},
+		{"bool", reflect.TypeFor[boolRef](), openapi3.NewBoolSchema()},
+		{"float", reflect.TypeFor[floatRef](), &openapi3.Schema{Type: &openapi3.Types{"number"}, Format: "double"}},
+		{"slice", reflect.TypeFor[sliceRef](), &openapi3.Schema{Type: &openapi3.Types{"array"}, Items: stringSchema}},
+		{"array", reflect.TypeFor[arrayRef](), &openapi3.Schema{}},
+		{"map", reflect.TypeFor[mapRef](), &openapi3.Schema{
+			Type:                 &openapi3.Types{"object"},
+			AdditionalProperties: openapi3.AdditionalProperties{Schema: stringSchema},
+		}},
+		{"interface", reflect.TypeFor[interfaceRef](), &openapi3.Schema{}},
+		{"slice of strings", reflect.TypeFor[[]stringRef](), &openapi3.Schema{Type: &openapi3.Types{"array"}, Items: stringSchema}},
+		{"struct field", reflect.TypeFor[struct {
+			User *stringRef `json:"user"`
+		}](), &openapi3.Schema{
+			Type: &openapi3.Types{"object"},
+			Properties: openapi3.Schemas{
+				"user": {Value: &openapi3.Schema{Type: &openapi3.Types{"string"}, Nullable: true}},
+			},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			schemaRef, err := openapi3gen.NewSchemaRefForValue(reflect.New(tc.typ).Interface(), nil)
+			require.NoError(t, err)
+			require.Equal(t, tc.expected, schemaRef.Value)
+		})
+	}
+}
