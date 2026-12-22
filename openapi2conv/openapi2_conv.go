@@ -1258,6 +1258,10 @@ nameSearch:
 
 func FromV3RequestBodyFormData(mediaType *openapi3.MediaType) openapi2.Parameters {
 	parameters := openapi2.Parameters{}
+	if mediaType == nil || mediaType.Schema == nil || mediaType.Schema.Value == nil {
+		// The schema is optional. Without one there are no fields to name.
+		return parameters
+	}
 	schema := mediaType.Schema.Value
 	for propName, schemaRef := range schema.Properties {
 		if ref := schemaRef.Ref; ref != "" {
