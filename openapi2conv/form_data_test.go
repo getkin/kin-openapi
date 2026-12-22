@@ -129,7 +129,8 @@ func TestFormDataNameMarkerStaysInternal(t *testing.T) {
 func TestFormDataFieldReferences(t *testing.T) {
 	t.Parallel()
 
-	doc3, err := openapi3.NewLoader().LoadFromData([]byte(`{
+	loader := openapi3.NewLoader()
+	doc3, err := loader.LoadFromData([]byte(`{
 	"openapi": "3.0.3",
 	"info": {"title": "Example", "version": "1"},
 	"paths": {"/upload": {"post": {
@@ -218,7 +219,8 @@ func TestSharedFormDataParameterRoundTrip(t *testing.T) {
 func TestSharedFormBodyKeepsSharedParameters(t *testing.T) {
 	t.Parallel()
 
-	doc3, err := openapi3.NewLoader().LoadFromData([]byte(`{
+	loader := openapi3.NewLoader()
+	doc3, err := loader.LoadFromData([]byte(`{
 	"openapi": "3.0.3",
 	"info": {"title": "Example", "version": "1"},
 	"paths": {"/upload": {"get": {
