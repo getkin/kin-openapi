@@ -115,6 +115,73 @@ func TestSchemaRefSiblingsApplyAlongsideTheRef(t *testing.T) {
 	})
 }
 
+func TestSchemaRefUnevaluatedProperties(t *testing.T) {
+	t.Parallel()
+	doc := loadSchemaRefSiblings(t, "3.1.0", `{
+  "Base": {"type": "object", "properties": {"a": {"type": "string"}}},
+  "Closed": {
+    "$ref": "#/components/schemas/Base",
+    "properties": {"b": {"type": "integer"}},
+    "unevaluatedProperties": false
+  },
+  "Container": {"properties": {"item": {"$ref": "#/components/schemas/Closed"}}}
+}`)
+	schemas := doc.Components.Schemas
+	closed := schemas["Closed"].Value
+	require.Contains(t, closed.Properties, "a")
+	opt := openapi3.EnableJSONSchema2020()
+	item := map[string]any{"a": "x", "b": 1.0}
+	require.NoError(t, closed.VisitJSON(item, opt))
+	require.NoError(t, schemas["Container"].Value.VisitJSON(map[string]any{"item": item}, opt))
+	require.Error(t, closed.VisitJSON(map[string]any{"a": 1.0}, opt))
+	require.Error(t, closed.VisitJSON(map[string]any{"b": "x"}, opt))
+
+	item["extra"] = true
+	require.Error(t, closed.VisitJSON(item, opt))
+	require.NoError(t, schemas["Base"].Value.VisitJSON(item, opt))
+}
+
+func TestSchemaRefUnevaluatedPropertiesKeepsTargetScope(t *testing.T) {
+	t.Parallel()
+	doc := loadSchemaRefSiblings(t, "3.1.0", `{
+  "Base": {"properties": {"a": {"type": "string"}}, "unevaluatedProperties": false},
+  "Extended": {
+    "$ref": "#/components/schemas/Base",
+    "properties": {"b": {"type": "integer"}},
+    "unevaluatedProperties": true
+  }
+}`)
+	extended := doc.Components.Schemas["Extended"].Value
+	opt := openapi3.EnableJSONSchema2020()
+	require.NoError(t, extended.VisitJSON(map[string]any{"a": "x"}, opt))
+	// The target cannot see the property declared next to the reference.
+	require.Error(t, extended.VisitJSON(map[string]any{"b": 1.0}, opt))
+}
+
+func TestSchemaRefUnevaluatedPropertiesWithBooleanTarget(t *testing.T) {
+	t.Parallel()
+	doc := loadSchemaRefSiblings(t, "3.1.0", `{
+  "Any": true,
+  "Closed": {"$ref": "#/components/schemas/Any", "unevaluatedProperties": false}
+}`)
+	closed := doc.Components.Schemas["Closed"].Value
+	opt := openapi3.EnableJSONSchema2020()
+	require.NoError(t, closed.VisitJSON(map[string]any{}, opt))
+	require.Error(t, closed.VisitJSON(map[string]any{"a": "x"}, opt))
+}
+
+func TestSchemaRefUnevaluatedItems(t *testing.T) {
+	t.Parallel()
+	doc := loadSchemaRefSiblings(t, "3.1.0", `{
+  "Base": {"type": "array", "prefixItems": [{"type": "string"}]},
+  "Tuple": {"$ref": "#/components/schemas/Base", "unevaluatedItems": {"type": "integer"}}
+}`)
+	tuple := doc.Components.Schemas["Tuple"].Value
+	opt := openapi3.EnableJSONSchema2020()
+	require.NoError(t, tuple.VisitJSON([]any{"x", 1.0}, opt))
+	require.Error(t, tuple.VisitJSON([]any{"x", "y"}, opt))
+}
+
 // In OpenAPI 3.0 a $ref is a Reference Object, whose added properties are
 // ignored.
 func TestSchemaRefSiblingsAreIgnoredIn30(t *testing.T) {
