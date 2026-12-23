@@ -43,9 +43,13 @@ func getTypeInfo(t reflect.Type) *theTypeInfo {
 		// Add fields
 		typeInfo.Fields = appendFields(nil, nil, t)
 
-		// Sort fields
-		slices.SortFunc(typeInfo.Fields, func(a, b theFieldInfo) int {
-			return cmp.Compare(a.JSONName, b.JSONName)
+		// Sort fields. The last field with a given name is the one that is kept, so as
+		// in encoding/json the least nested one has to come after the ones it shadows.
+		slices.SortStableFunc(typeInfo.Fields, func(a, b theFieldInfo) int {
+			return cmp.Or(
+				cmp.Compare(a.JSONName, b.JSONName),
+				cmp.Compare(len(b.Index), len(a.Index)),
+			)
 		})
 	}
 
