@@ -1063,3 +1063,33 @@ func TestCyclicRefLikeTypes(t *testing.T) {
 		})
 	}
 }
+
+func TestJSONStringOption(t *testing.T) {
+	type Item struct {
+		ID      int64           `json:"id,string"`
+		Price   float64         `json:"price,omitempty,string"`
+		Active  bool            `json:"active,string"`
+		Parent  *uint32         `json:"parent,string"`
+		Count   int64           `json:"count"`
+		Tags    []int           `json:"tags,string"`    // the option only applies to scalars
+		Payload json.RawMessage `json:"payload,string"` // and not to types that encode themselves
+	}
+
+	schemaRef, err := openapi3gen.NewSchemaRefForValue(&Item{}, nil)
+	require.NoError(t, err)
+	properties := schemaRef.Value.Properties
+	for _, name := range []string{"id", "price", "active", "parent"} {
+		require.Equal(t, &openapi3.Types{"string"}, properties[name].Value.Type, name)
+		require.Empty(t, properties[name].Value.Format, name)
+	}
+	require.True(t, properties["parent"].Value.Nullable)
+	require.Equal(t, &openapi3.Types{"integer"}, properties["count"].Value.Type)
+	require.Equal(t, &openapi3.Types{"array"}, properties["tags"].Value.Type)
+
+	parent := uint32(7)
+	data, err := json.Marshal(Item{ID: 1, Price: 9.5, Active: true, Parent: &parent, Tags: []int{1}, Payload: []byte("{}")})
+	require.NoError(t, err)
+	var decoded any
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	require.NoError(t, schemaRef.Value.VisitJSON(decoded))
+}
