@@ -927,7 +927,14 @@ func FromV3(doc3 *openapi3.T) (*openapi2.T, error) {
 		}
 		if len(formDataParameters) != 0 {
 			for _, param := range formDataParameters {
-				doc2.Parameters[param.Name] = param
+				// A reference has no name, and what it points at is there already.
+				if param.Ref != "" {
+					continue
+				}
+				// Operations may refer to a shared parameter of this name.
+				if _, ok := doc2.Parameters[param.Name]; !ok {
+					doc2.Parameters[param.Name] = param
+				}
 			}
 		} else if len(bodyOrRefParameters) != 0 {
 			for _, param := range bodyOrRefParameters {
@@ -1280,6 +1287,21 @@ nameSearch:
 	return ""
 }
 
+// isSharedFormParameter reports whether the component schema that ref points at
+// becomes, in FromV3Schemas, a parameter for the form field name: a binary
+// string of that name, required or not as the field is.
+func isSharedFormParameter(ref string, schema *openapi3.Schema, name string, required bool) bool {
+	if !strings.HasPrefix(ref, "#/components/schemas/") || !schema.Type.Is("string") || schema.Format != "binary" {
+		return false
+	}
+	sharedName, _ := schema.Extensions["x-formData-name"].(string)
+	sharedRequired := slices.Contains(schema.Required, sharedName)
+	if sharedName == "" {
+		sharedName = getParameterNameFromNewRef(ref)
+	}
+	return sharedName == name && sharedRequired == required
+}
+
 func FromV3RequestBodyFormData(mediaType *openapi3.MediaType) openapi2.Parameters {
 	parameters := openapi2.Parameters{}
 	if mediaType == nil || mediaType.Schema == nil || mediaType.Schema.Value == nil {
@@ -1288,12 +1310,16 @@ func FromV3RequestBodyFormData(mediaType *openapi3.MediaType) openapi2.Parameter
 	}
 	schema := mediaType.Schema.Value
 	for propName, schemaRef := range schema.Properties {
-		if ref := schemaRef.Ref; ref != "" {
+		val := schemaRef.Value
+		// Only a reference to a shared form parameter has a Swagger 2.0
+		// counterpart. Any other schema becomes a definition, which a parameter
+		// can't point at, so the field is written out.
+		if ref := schemaRef.Ref; ref != "" &&
+			(val == nil || isSharedFormParameter(ref, val, propName, slices.Contains(schema.Required, propName))) {
 			v2Ref := strings.Replace(ref, "#/components/schemas/", "#/parameters/", 1)
 			parameters = append(parameters, &openapi2.Parameter{Ref: v2Ref})
 			continue
 		}
-		val := schemaRef.Value
 		typ, format := val.Type, val.Format
 		if val.Format == "binary" {
 			// Swagger 2.0 writes a file upload as type file, which has no
