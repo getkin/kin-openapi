@@ -1063,3 +1063,61 @@ func TestCyclicRefLikeTypes(t *testing.T) {
 		})
 	}
 }
+
+type textArray [2]byte
+
+func (a textArray) MarshalText() ([]byte, error) { return []byte("text"), nil }
+
+type schemaArray [2]byte
+
+func (schemaArray) MarshalText() ([]byte, error) { return []byte("custom"), nil }
+
+func (schemaArray) SetSchema(schema *openapi3.Schema) {
+	schema.Type = &openapi3.Types{"string"}
+	schema.Format = "custom"
+}
+
+func TestFixedSizeArrays(t *testing.T) {
+	type Node struct {
+		Children [2]*Node `json:"children"`
+	}
+	type Shape struct {
+		Point  [3]float64   `json:"point"`
+		Digest [4]byte      `json:"digest"`
+		Matrix [2][3]string `json:"matrix"`
+		Text   textArray    `json:"text"`
+		Custom schemaArray  `json:"custom"`
+	}
+
+	schemaRef, err := openapi3gen.NewSchemaRefForValue(&Shape{}, nil)
+	require.NoError(t, err)
+	data, err := json.Marshal(schemaRef)
+	require.NoError(t, err)
+	require.JSONEq(t, `{
+		"type": "object",
+		"properties": {
+			"point": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "format": "double"}},
+			"digest": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "integer", "minimum": 0, "maximum": 255}},
+			"matrix": {
+				"type": "array", "minItems": 2, "maxItems": 2,
+				"items": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "string"}}
+			},
+			"text": {},
+			"custom": {"type": "string", "format": "custom"}
+		}
+	}`, string(data))
+
+	data, err = json.Marshal(Shape{})
+	require.NoError(t, err)
+	var decoded any
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	require.NoError(t, schemaRef.Value.VisitJSON(decoded))
+
+	schemas := make(openapi3.Schemas)
+	schemaRef, err = openapi3gen.NewSchemaRefForValue(&Node{}, schemas)
+	require.NoError(t, err)
+	children := schemaRef.Value.Properties["children"].Value
+	require.Equal(t, &openapi3.Types{"array"}, children.Type)
+	require.Equal(t, "#/components/schemas/Node", children.Items.Ref)
+	require.Contains(t, schemas, "Node")
+}
