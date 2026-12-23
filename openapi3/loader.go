@@ -284,7 +284,10 @@ func (loader *Loader) loadFromDataWithPathInternal(data []byte, location *url.UR
 	return doc, nil
 }
 
-// ResolveRefsIn expands references if for instance spec was just unmarshaled
+// ResolveRefsIn populates the Value fields of references in a document, for
+// example after json.Unmarshal. Pass the document's location as the base URL
+// for relative references, or nil when all references are internal.
+// To load and resolve a document from bytes in one step, use [Loader.LoadFromData].
 func (loader *Loader) ResolveRefsIn(doc *T, location *url.URL) (err error) {
 	if loader.Context == nil {
 		loader.Context = context.Background()
