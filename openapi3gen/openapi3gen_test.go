@@ -1063,3 +1063,36 @@ func TestCyclicRefLikeTypes(t *testing.T) {
 		})
 	}
 }
+
+func TestEmbeddedFieldIsShadowed(t *testing.T) {
+	type Deep struct {
+		ID bool `json:"id"`
+	}
+	type Embedded struct {
+		Deep
+		ID   int    `json:"id"`
+		Name string `json:"name"`
+	}
+	type OuterFirst struct {
+		ID string `json:"id"`
+		Embedded
+	}
+	type OuterLast struct {
+		Embedded
+		ID string `json:"id"`
+	}
+
+	for _, value := range []any{&OuterFirst{}, &OuterLast{}} {
+		schemaRef, err := openapi3gen.NewSchemaRefForValue(value, nil)
+		require.NoError(t, err)
+		require.Len(t, schemaRef.Value.Properties, 2)
+		require.Equal(t, &openapi3.Types{"string"}, schemaRef.Value.Properties["id"].Value.Type)
+		require.Equal(t, &openapi3.Types{"string"}, schemaRef.Value.Properties["name"].Value.Type)
+
+		data, err := json.Marshal(value)
+		require.NoError(t, err)
+		var decoded any
+		require.NoError(t, json.Unmarshal(data, &decoded))
+		require.NoError(t, schemaRef.Value.VisitJSON(decoded))
+	}
+}
