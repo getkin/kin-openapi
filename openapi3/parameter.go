@@ -26,7 +26,10 @@ func (p Parameters) JSONLookup(token string) (any, error) {
 	}
 
 	ref := p[index]
-	if ref != nil && ref.Ref != "" {
+	if ref == nil {
+		return nil, nil
+	}
+	if ref.Ref != "" {
 		return &Ref{Ref: ref.Ref}, nil
 	}
 	return ref.Value, nil

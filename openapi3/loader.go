@@ -467,7 +467,7 @@ func (loader *Loader) ResolveRefsIn(doc *T, location *url.URL) (err error) {
 		}
 		for _, name := range componentNames(components.Schemas) {
 			component := components.Schemas[name]
-			if err = loader.resolveSchemaRef(doc, component, location, []string{}); err != nil {
+			if err = loader.resolveSchemaRef(doc, component, location, []string{}, nil); err != nil {
 				return
 			}
 		}
@@ -1042,7 +1042,7 @@ func (loader *Loader) resolveHeaderRef(doc *T, component *HeaderRef, documentPat
 		}
 	}
 	if schema := value.Schema; schema != nil {
-		if err := loader.resolveSchemaRef(doc, schema, documentPath, []string{}); err != nil {
+		if err := loader.resolveSchemaRef(doc, schema, documentPath, []string{}, nil); err != nil {
 			return err
 		}
 	}
@@ -1149,7 +1149,7 @@ func (loader *Loader) resolveParameterRef(doc *T, component *ParameterRef, docum
 		}
 	}
 	if schema := value.Schema; schema != nil {
-		if err := loader.resolveSchemaRef(doc, schema, documentPath, []string{}); err != nil {
+		if err := loader.resolveSchemaRef(doc, schema, documentPath, []string{}, nil); err != nil {
 			return err
 		}
 	}
@@ -1366,12 +1366,12 @@ func (loader *Loader) resolveMediaTypeRefs(doc *T, mediaType *MediaType, documen
 		return
 	}
 	if schema := mediaType.Schema; schema != nil {
-		if err = loader.resolveSchemaRef(doc, schema, documentPath, []string{}); err != nil {
+		if err = loader.resolveSchemaRef(doc, schema, documentPath, []string{}, nil); err != nil {
 			return
 		}
 	}
 	if itemSchema := mediaType.ItemSchema; itemSchema != nil {
-		if err = loader.resolveSchemaRef(doc, itemSchema, documentPath, []string{}); err != nil {
+		if err = loader.resolveSchemaRef(doc, itemSchema, documentPath, []string{}, nil); err != nil {
 			return
 		}
 	}
@@ -1385,9 +1385,12 @@ func (loader *Loader) resolveMediaTypeRefs(doc *T, mediaType *MediaType, documen
 	return
 }
 
-func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPath *url.URL, visited []string) (err error) {
+func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPath *url.URL, visited []string, parent *Schema) (err error) {
 	if component.isEmpty() {
 		return errMUSTSchema
+	}
+	if parent != nil {
+		component.inheritDialect(parent.Dialect())
 	}
 
 	if ref := component.Ref; ref != "" {
@@ -1401,7 +1404,7 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 			// Resolve the $refs within the siblings themselves, such as those of
 			// the properties they add, before applyRefSiblings shares them with
 			// Value: it may run from the callback below, which resolves nothing.
-			if err := loader.resolveSchemaRef(doc, &SchemaRef{Value: component.sibling}, documentPath, visited); err != nil {
+			if err := loader.resolveSchemaRef(doc, &SchemaRef{Value: component.sibling}, documentPath, visited, nil); err != nil {
 				return err
 			}
 		}
@@ -1429,7 +1432,7 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 						}
 					}
 					// The file holds the Schema itself or a $ref to it, to follow from there.
-					if err := loader.resolveSchemaRef(targetDoc, &resolved, resolvedPath, visited); err != nil {
+					if err := loader.resolveSchemaRef(targetDoc, &resolved, resolvedPath, visited, nil); err != nil {
 						return nil, nil, nil, err
 					}
 					return resolved.Value, resolved.RefPath(), targetDoc, nil
@@ -1459,7 +1462,7 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 			if err != nil {
 				return err
 			}
-			if err := loader.resolveSchemaRef(doc, &resolved, componentPath, visited); err != nil {
+			if err := loader.resolveSchemaRef(doc, &resolved, componentPath, visited, nil); err != nil {
 				if err == errMUSTSchema {
 					return nil
 				}
@@ -1482,41 +1485,51 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 	if value == nil {
 		return nil
 	}
+	// The dialect is still empty here: use the document's.
+	if component.Ref == "" && value.Dialect() == "" {
+		value.inheritDialect(loader.documentDialect(doc))
+	}
+	// Subschemas inherit the dialect of value. Those of a $ref target have
+	// theirs already.
+	enclosing := value
+	if component.Ref != "" {
+		enclosing = nil
+	}
 
 	// ResolveRefs referred schemas
 	if v := value.Items; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	for _, name := range componentNames(value.Properties) {
 		v := value.Properties[name]
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	if v := value.AdditionalProperties.Schema; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	if v := value.Not; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	for _, v := range value.AllOf {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	for _, v := range value.AnyOf {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	for _, v := range value.OneOf {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
@@ -1537,7 +1550,7 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 			if strings.HasPrefix(v.Ref, "#") && !inExternalDoc {
 				continue
 			}
-			if err := loader.resolveSchemaRef(doc, (*SchemaRef)(&v), documentPath, visited); err != nil {
+			if err := loader.resolveSchemaRef(doc, (*SchemaRef)(&v), documentPath, visited, nil); err != nil {
 				return err
 			}
 			value.Discriminator.Mapping[k] = v
@@ -1546,70 +1559,79 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 
 	// OpenAPI 3.1 / JSON Schema 2020-12 fields
 	for _, v := range value.PrefixItems {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	if v := value.Contains; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	for _, name := range componentNames(value.PatternProperties) {
 		v := value.PatternProperties[name]
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	for _, name := range componentNames(value.DependentSchemas) {
 		v := value.DependentSchemas[name]
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	for _, name := range componentNames(value.Defs) {
 		v := value.Defs[name]
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	if v := value.PropertyNames; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	if v := value.UnevaluatedItems.Schema; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	if v := value.UnevaluatedProperties.Schema; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	if v := value.If; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	if v := value.Then; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	if v := value.Else; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 	if v := value.ContentSchema; v != nil {
-		if err := loader.resolveSchemaRef(doc, v, documentPath, visited); err != nil {
+		if err := loader.resolveSchemaRef(doc, v, documentPath, visited, enclosing); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// documentDialect returns the dialect that doc declares for its schemas, or
+// that of the document that refers to it when it is a file of bare schemas.
+func (loader *Loader) documentDialect(doc *T) string {
+	if doc.OpenAPI == "" && loader.rootDoc != nil {
+		doc = loader.rootDoc
+	}
+	return doc.JSONSchemaDialect
 }
 
 func applySecuritySchemeRefMetadata(value *SecurityScheme, component *SecuritySchemeRef, isOpenAPI31OrLater bool) {
@@ -2141,6 +2163,7 @@ func (component *SchemaRef) applyRefSiblings(isOpenAPI31OrLater bool) {
 		if !reflect.ValueOf(conjunct).IsZero() {
 			// The siblings sit in the same object as the $ref, so they share its origin.
 			conjunct.Origin = component.Origin
+			conjunct.inheritDialect(component.sibling.Dialect())
 			allOf := make(SchemaRefs, 0, len(schemaCopy.AllOf)+1)
 			allOf = append(allOf, schemaCopy.AllOf...)
 			schemaCopy.AllOf = append(allOf, &SchemaRef{Value: &conjunct})

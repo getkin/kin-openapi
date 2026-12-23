@@ -16,7 +16,6 @@ import (
 
 // jsonSchemaValidator wraps the santhosh-tekuri/jsonschema validator
 type jsonSchemaValidator struct {
-	compiler        *jsonschema.Compiler
 	schema          *jsonschema.Schema
 	hasInternalRefs bool
 	root            *Schema
@@ -65,7 +64,6 @@ func newJSONSchemaValidator(schema *Schema, settings *schemaValidationSettings) 
 	}
 
 	return &jsonSchemaValidator{
-		compiler:        compiler,
 		schema:          compiledSchema,
 		hasInternalRefs: hasInternalRefs,
 		root:            schema,
@@ -188,10 +186,17 @@ func registerFormatValidators(compiler *jsonschema.Compiler, schemaMap map[strin
 		return
 	}
 
+	// Only the format maps: a cached validator must not keep the settings of the
+	// validation that compiled it, nor what they hold (a DefaultsSet func, ...).
+	pv := perValidationFormats{
+		strings:  settings.stringFormats,
+		numbers:  settings.numberFormats,
+		integers: settings.integerFormats,
+	}
 	for format := range formats {
 		compiler.RegisterFormat(&jsonschema.Format{
 			Name:     format,
-			Validate: formatValidator(format, settings),
+			Validate: formatValidator(format, pv),
 		})
 	}
 	compiler.AssertFormat() // has to be explicitly asserted
@@ -213,11 +218,19 @@ func collectFormats(node any, formats map[string]struct{}) {
 	}
 }
 
-func formatValidator(format string, settings *schemaValidationSettings) func(any) error {
+// perValidationFormats are the format validators given for one validation,
+// which take precedence over the global ones.
+type perValidationFormats struct {
+	strings  map[string]StringFormatValidator
+	numbers  map[string]NumberFormatValidator
+	integers map[string]IntegerFormatValidator
+}
+
+func formatValidator(format string, pv perValidationFormats) func(any) error {
 	return func(value any) error {
 		switch value := value.(type) {
 		case string:
-			f, ok := settings.stringFormats[format]
+			f, ok := pv.strings[format]
 			if !ok {
 				if f, ok = SchemaStringFormats[format]; !ok {
 					return nil
@@ -226,26 +239,26 @@ func formatValidator(format string, settings *schemaValidationSettings) func(any
 			return f.Validate(value)
 		case json.Number:
 			if number, err := value.Float64(); err == nil {
-				return validateNumberFormat(format, settings, number)
+				return validateNumberFormat(format, pv, number)
 			}
 		case float64:
-			return validateNumberFormat(format, settings, value)
+			return validateNumberFormat(format, pv, value)
 		case float32:
-			return validateNumberFormat(format, settings, float64(value))
+			return validateNumberFormat(format, pv, float64(value))
 		case int:
-			return validateNumberFormat(format, settings, float64(value))
+			return validateNumberFormat(format, pv, float64(value))
 		case int32:
-			return validateNumberFormat(format, settings, float64(value))
+			return validateNumberFormat(format, pv, float64(value))
 		case int64:
-			return validateNumberFormat(format, settings, float64(value))
+			return validateNumberFormat(format, pv, float64(value))
 		}
 		return nil
 	}
 }
 
-func validateNumberFormat(format string, settings *schemaValidationSettings, value float64) error {
+func validateNumberFormat(format string, pv perValidationFormats, value float64) error {
 	if value == math.Trunc(value) && !math.IsInf(value, 0) {
-		f, ok := settings.integerFormats[format]
+		f, ok := pv.integers[format]
 		if !ok {
 			f, ok = SchemaIntegerFormats[format]
 		}
@@ -254,7 +267,7 @@ func validateNumberFormat(format string, settings *schemaValidationSettings, val
 		}
 	}
 
-	f, ok := settings.numberFormats[format]
+	f, ok := pv.numbers[format]
 	if !ok {
 		if f, ok = SchemaNumberFormats[format]; !ok {
 			return nil

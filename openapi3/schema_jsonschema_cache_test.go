@@ -2,7 +2,9 @@ package openapi3
 
 import (
 	"errors"
+	"runtime"
 	"testing"
+	"weak"
 
 	"github.com/stretchr/testify/require"
 )
@@ -94,4 +96,29 @@ func BenchmarkJSONSchema2020Cache(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestJSONSchema2020CacheDoesNotKeepValidationSettings(t *testing.T) {
+	schema := cacheTestSchema() // has a format, so the compiler registers format validators
+	cache := &JSONSchema2020Cache{}
+
+	type request struct{ body [1 << 20]byte }
+	held := func() weak.Pointer[request] {
+		req := &request{}
+		require.NoError(t, schema.VisitJSON(map[string]any{"name": "a", "id": "2"},
+			EnableJSONSchema2020(), WithJSONSchema2020Cache(cache),
+			VisitAsRequest(), DefaultsSet(func() { _ = req.body })))
+		return weak.Make(req)
+	}()
+	_, ok := cache.validators.Load(schema)
+	require.True(t, ok)
+
+	for range 5 {
+		runtime.GC()
+		if held.Value() == nil {
+			break
+		}
+	}
+	require.Nil(t, held.Value(), "the cache keeps what the settings of the compiling validation hold")
+	runtime.KeepAlive(cache)
 }
