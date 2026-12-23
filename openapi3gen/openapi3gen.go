@@ -384,6 +384,10 @@ func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type
 					}
 				}
 
+				if fieldInfo.JSONString && !fieldInfo.TypeIsMarshaler {
+					fType = quotedType(fType)
+				}
+
 				ref, err := g.generateSchemaRefFor(parents, fType, fieldName, ff.Tag)
 				if err != nil {
 					if _, ok := err.(*CycleError); ok && !g.opts.throwErrorOnCycle {
@@ -467,6 +471,27 @@ func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type
 	}
 
 	return openapi3.NewSchemaRef(t.Name(), schema), nil
+}
+
+// quotedType returns the type that encoding/json writes for a field of type t
+// with the "string" option, which only applies to scalars and pointers to them.
+func quotedType(t reflect.Type) reflect.Type {
+	elem := t
+	if t.Kind() == reflect.Pointer {
+		elem = t.Elem()
+	}
+	switch elem.Kind() {
+	case reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64:
+		if t.Kind() == reflect.Pointer {
+			return reflect.TypeFor[*string]()
+		}
+		return reflect.TypeFor[string]()
+	default:
+		return t
+	}
 }
 
 func (g *Generator) generateTypeName(t reflect.Type) string {
