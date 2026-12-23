@@ -1063,3 +1063,18 @@ func TestCyclicRefLikeTypes(t *testing.T) {
 		})
 	}
 }
+
+func TestYAMLTagOptions(t *testing.T) {
+	type Config struct {
+		Host    string `yaml:"host,omitempty"`
+		Port    int    `yaml:",omitempty"`
+		Timeout int    `yaml:"timeout"`
+	}
+
+	schemaRef, err := openapi3gen.NewSchemaRefForValue(&Config{}, nil, openapi3gen.UseAllExportedFields())
+	require.NoError(t, err)
+	require.Len(t, schemaRef.Value.Properties, 3)
+	require.Contains(t, schemaRef.Value.Properties, "host")
+	require.Contains(t, schemaRef.Value.Properties, "Port")
+	require.Contains(t, schemaRef.Value.Properties, "timeout")
+}
