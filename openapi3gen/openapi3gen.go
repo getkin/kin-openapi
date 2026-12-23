@@ -2,6 +2,7 @@
 package openapi3gen
 
 import (
+	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -259,7 +260,13 @@ func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type
 	schema := &openapi3.Schema{}
 	schema.Nullable = isNullable
 
-	switch t.Kind() {
+	kind := t.Kind()
+	if kind == reflect.Array && encodesItself(t) {
+		// For example uuid.UUID, a [16]byte that is written as a string.
+		kind = reflect.Invalid
+	}
+
+	switch kind {
 	case reflect.Func, reflect.Chan:
 		return nil, nil // ignore
 
@@ -312,14 +319,18 @@ func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type
 	case reflect.String:
 		schema.Type = &openapi3.Types{"string"}
 
-	case reflect.Slice:
-		if t.Elem().Kind() == reflect.Uint8 {
+	case reflect.Slice, reflect.Array:
+		if kind == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
 			if t != rawMessageType {
 				schema.Type = &openapi3.Types{"string"}
 				schema.Format = "byte"
 			}
 		} else {
 			schema.Type = &openapi3.Types{"array"}
+			if kind == reflect.Array {
+				length := uint64(t.Len())
+				schema.MinItems, schema.MaxItems = length, &length
+			}
 			items, err := g.generateSchemaRefFor(parents, t.Elem(), name, tag)
 			if err != nil {
 				if _, ok := err.(*CycleError); ok && !g.opts.throwErrorOnCycle {
@@ -469,6 +480,14 @@ func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type
 	return openapi3.NewSchemaRef(t.Name(), schema), nil
 }
 
+// encodesItself reports whether t has its own JSON encoding or schema.
+func encodesItself(t reflect.Type) bool {
+	ptr := reflect.PointerTo(t)
+	return ptr.Implements(reflect.TypeFor[json.Marshaler]()) ||
+		ptr.Implements(reflect.TypeFor[encoding.TextMarshaler]()) ||
+		ptr.Implements(reflect.TypeFor[SetSchemar]())
+}
+
 func (g *Generator) generateTypeName(t reflect.Type) string {
 	if g.opts.typeNameGenerator != nil {
 		return g.opts.typeNameGenerator(t)
@@ -482,7 +501,7 @@ func (g *Generator) generateCycleSchemaRef(t reflect.Type, schema *openapi3.Sche
 	switch t.Kind() {
 	case reflect.Pointer:
 		return g.generateCycleSchemaRef(t.Elem(), schema)
-	case reflect.Slice:
+	case reflect.Slice, reflect.Array:
 		ref := g.generateCycleSchemaRef(t.Elem(), schema)
 		sliceSchema := openapi3.NewSchema()
 		sliceSchema.Type = &openapi3.Types{"array"}
