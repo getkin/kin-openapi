@@ -53,6 +53,29 @@ components:
 	require.Equal(t, []string{"colour"}, doc.Components.Schemas["Pet"].Value.Properties["tag"].Value.Required)
 }
 
+func TestLoaderSchemaIDDialect(t *testing.T) {
+	t.Parallel()
+
+	loader := NewLoader()
+	doc, err := loader.LoadFromData([]byte(`openapi: 3.1.1
+jsonSchemaDialect: ` + draft19 + `
+components:
+  schemas:
+    Parent:
+      $id: https://example.com/parent
+      $schema: ` + draft07 + `
+      properties:
+        child: {$ref: child}
+    Target:
+      $id: https://example.com/child
+      type: string
+`))
+	require.NoError(t, err)
+	parent := doc.Components.Schemas["Parent"].Value
+	require.Equal(t, draft07, parent.Dialect())
+	require.Equal(t, draft19, parent.Properties["child"].Value.Dialect())
+}
+
 func TestLoaderSchemaIDScope(t *testing.T) {
 	t.Parallel()
 

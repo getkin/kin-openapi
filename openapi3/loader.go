@@ -1273,7 +1273,7 @@ func (loader *Loader) resolveSchemaRef(doc *T, component *SchemaRef, documentPat
 		}
 		loader.visitRef("Schema", key)
 		if target != nil {
-			if err := loader.resolveSchemaRef(doc, target, documentPath, visited); err != nil {
+			if err := loader.resolveSchemaRef(doc, target, documentPath, visited, nil); err != nil {
 				return err
 			}
 			component.Value = target.Value
