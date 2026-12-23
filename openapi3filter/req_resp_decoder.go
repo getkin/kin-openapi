@@ -260,7 +260,7 @@ func decodeStyledParameter(param *openapi3.Parameter, input *RequestValidationIn
 	case openapi3.ParameterInHeader:
 		dec = &headerParamDecoder{header: input.Request.Header}
 	case openapi3.ParameterInCookie:
-		dec = &cookieParamDecoder{req: input.Request}
+		dec = &cookieParamDecoder{req: input.Request, composite: isCompositeSchema(param.Schema)}
 	default:
 		return nil, false, fmt.Errorf("unsupported parameter's 'in': %s", param.In)
 	}
@@ -867,6 +867,19 @@ func (d *headerParamDecoder) DecodeObject(param string, sm *openapi3.Serializati
 // cookieParamDecoder decodes values of cookie parameters.
 type cookieParamDecoder struct {
 	req *http.Request
+	// composite is set when the parameter's schema is an allOf, anyOf or oneOf.
+	// decodeValueGuarded picks between the branches' results in a way that does
+	// not fit a value spread over several cookies (an object branch that finds
+	// none of its cookies can replace one that did), so exploded arrays and
+	// objects keep the old behavior there and requests that pass today still do.
+	composite bool
+}
+
+func isCompositeSchema(schema *openapi3.SchemaRef) bool {
+	if schema == nil || schema.Value == nil {
+		return false
+	}
+	return len(schema.Value.AllOf) > 0 || len(schema.Value.AnyOf) > 0 || len(schema.Value.OneOf) > 0
 }
 
 func (d *cookieParamDecoder) DecodePrimitive(param string, sm *openapi3.SerializationMethod, schema *openapi3.SchemaRef) (any, bool, error) {
@@ -889,8 +902,23 @@ func (d *cookieParamDecoder) DecodePrimitive(param string, sm *openapi3.Serializ
 }
 
 func (d *cookieParamDecoder) DecodeArray(param string, sm *openapi3.SerializationMethod, schema *openapi3.SchemaRef) ([]any, bool, error) {
-	if sm.Style != "form" || sm.Explode {
+	if sm.Style != "form" || (sm.Explode && d.composite) {
 		return nil, false, invalidSerializationMethodErr(sm)
+	}
+
+	if sm.Explode {
+		// Every item is a cookie of its own: "ids=1; ids=2".
+		cookies := d.req.CookiesNamed(param)
+		if len(cookies) == 0 {
+			// HTTP request does not contain a corresponding cookie.
+			return nil, false, nil
+		}
+		raw := make([]string, 0, len(cookies))
+		for _, cookie := range cookies {
+			raw = append(raw, cookie.Value)
+		}
+		val, err := parseArray(raw, schema)
+		return val, true, err
 	}
 
 	cookie, err := d.req.Cookie(param)
@@ -907,8 +935,42 @@ func (d *cookieParamDecoder) DecodeArray(param string, sm *openapi3.Serializatio
 }
 
 func (d *cookieParamDecoder) DecodeObject(param string, sm *openapi3.SerializationMethod, schema *openapi3.SchemaRef) (map[string]any, bool, error) {
-	if sm.Style != "form" || sm.Explode {
+	if sm.Style != "form" || (sm.Explode && d.composite) {
 		return nil, false, invalidSerializationMethodErr(sm)
+	}
+
+	if sm.Explode {
+		if len(schema.Value.Properties) == 0 {
+			// Without declared properties there is no telling which cookies belong to the object.
+			return nil, false, invalidSerializationMethodErr(sm)
+		}
+		// Every property is a cookie of its own: "R=100; G=200". Only the
+		// declared properties are read, as a request carries unrelated cookies.
+		// A repeated cookie is validated on its first occurrence, the one
+		// Request.Cookie returns. A reader that skips empty values would take the
+		// first non-empty occurrence instead, so the request is refused when the
+		// two differ (an empty first occurrence followed by a value). Either way,
+		// the value a handler reads is the one that was validated.
+		props := make(map[string]string)
+		for _, cookie := range d.req.Cookies() {
+			if _, ok := schema.Value.Properties[cookie.Name]; !ok {
+				continue
+			}
+			first, seen := props[cookie.Name]
+			if !seen {
+				props[cookie.Name] = cookie.Value
+				continue
+			}
+			if first == "" && cookie.Value != "" {
+				return nil, true, &ParseError{path: []any{cookie.Name}, Kind: KindInvalidFormat, Reason: "the cookie is repeated with an empty first value"}
+			}
+		}
+		if len(props) == 0 {
+			// HTTP request does not contain a cookie for any of the object's properties.
+			return nil, false, nil
+		}
+		val, err := makeObject(props, schema)
+		return val, true, err
 	}
 
 	cookie, err := d.req.Cookie(param)
