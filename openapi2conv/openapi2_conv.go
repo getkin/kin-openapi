@@ -994,7 +994,7 @@ func fromV3RequestBodies(name string, requestBodyRef *openapi3.RequestBodyRef, c
 	consumes map[string]struct{},
 	err error,
 ) {
-	if ref := requestBodyRef.Ref; ref != "" {
+	if ref := requestBodyRef.Ref; ref != "" && isSharedBodyParameter(requestBodyRef.Value) {
 		bodyOrRefParameters = append(bodyOrRefParameters, &openapi2.Parameter{Ref: FromV3Ref(ref)})
 		return
 	}
@@ -1006,7 +1006,7 @@ func fromV3RequestBodies(name string, requestBodyRef *openapi3.RequestBodyRef, c
 				consumes = make(map[string]struct{})
 			}
 			consumes[contentType] = struct{}{}
-			if contentType == "application/x-www-form-urlencoded" || contentType == "multipart/form-data" {
+			if isFormContentType(contentType) {
 				formParameters = FromV3RequestBodyFormData(mediaType)
 				continue
 			}
@@ -1025,6 +1025,30 @@ func fromV3RequestBodies(name string, requestBodyRef *openapi3.RequestBodyRef, c
 		}
 	}
 	return
+}
+
+// isSharedBodyParameter reports whether FromV3 keeps a request body from
+// components as one parameter under the body's name, which operations can refer
+// to. It doesn't when the body is a form, as each of its fields is a parameter
+// of its own, or when the body has no content.
+func isSharedBodyParameter(body *openapi3.RequestBody) bool {
+	if body == nil {
+		return true
+	}
+	var hasOtherContent bool
+	for contentType, mediaType := range body.Content {
+		if !isFormContentType(contentType) {
+			hasOtherContent = true
+		} else if mediaType != nil && mediaType.Schema != nil && mediaType.Schema.Value != nil &&
+			len(mediaType.Schema.Value.Properties) != 0 {
+			return false
+		}
+	}
+	return hasOtherContent
+}
+
+func isFormContentType(contentType string) bool {
+	return contentType == "application/x-www-form-urlencoded" || contentType == "multipart/form-data"
 }
 
 func FromV3Schemas(schemas map[string]*openapi3.SchemaRef, components *openapi3.Components) (map[string]*openapi2.SchemaRef, map[string]*openapi2.Parameter) {
@@ -1148,6 +1172,7 @@ func FromV3SchemaRef(schema *openapi3.SchemaRef, components *openapi3.Components
 		Properties:           make(openapi2.Schemas),
 		AllOf:                make(openapi2.SchemaRefs, len(schema.Value.AllOf)),
 		AdditionalProperties: fromV3AdditionalProperties(schema.Value.AdditionalProperties),
+		Discriminator:        fromV3Discriminator(schema.Value),
 	}
 
 	if v := schema.Value.Items; v != nil {
@@ -1180,6 +1205,30 @@ func FromV3SchemaRef(schema *openapi3.SchemaRef, components *openapi3.Components
 		Extensions: schema.Extensions,
 		Value:      v2Schema,
 	}, nil
+}
+
+// fromV3Discriminator returns the name of the property that tells the schemas
+// built on this one apart, or "" when the discriminator has no counterpart in
+// Swagger 2.0. There the property's value is the name of a definition, so a
+// mapping can't give a schema another name. And a property that only the
+// members of a oneOf or an anyOf have goes away with them. Whether the property
+// is required is not checked, as ToV3SchemaRef doesn't either.
+func fromV3Discriminator(schema *openapi3.Schema) string {
+	discriminator := schema.Discriminator
+	if discriminator == nil {
+		return ""
+	}
+	for name, target := range discriminator.Mapping {
+		if target.Ref != name && target.Ref != "#/components/schemas/"+name {
+			return ""
+		}
+	}
+	if len(schema.OneOf) != 0 || len(schema.AnyOf) != 0 {
+		if _, ok := schema.Properties[discriminator.PropertyName]; !ok {
+			return ""
+		}
+	}
+	return discriminator.PropertyName
 }
 
 func FromV3SecurityRequirements(requirements openapi3.SecurityRequirements) openapi2.SecurityRequirements {
@@ -1256,6 +1305,10 @@ nameSearch:
 
 func FromV3RequestBodyFormData(mediaType *openapi3.MediaType) openapi2.Parameters {
 	parameters := openapi2.Parameters{}
+	if mediaType == nil || mediaType.Schema == nil || mediaType.Schema.Value == nil {
+		// The schema is optional. Without one there are no fields to name.
+		return parameters
+	}
 	schema := mediaType.Schema.Value
 	for propName, schemaRef := range schema.Properties {
 		if ref := schemaRef.Ref; ref != "" {
@@ -1390,6 +1443,18 @@ func fromV3ResponseExampleProduces(responses map[string]*openapi3.ResponseRef, c
 		if json := response.Content["application/json"]; json != nil && json.Schema != nil {
 			hasJSONSchema = true
 		}
+		// A response that documents no JSON keeps its schema, so name the
+		// media types it is written under: the conversion would otherwise
+		// read it back as JSON, the implied default.
+		for mime, mediaType := range response.Content {
+			if mime == "application/json" || mediaType == nil || mediaType.Schema == nil {
+				continue
+			}
+			if mediaTypes == nil {
+				mediaTypes = make(map[string]struct{})
+			}
+			mediaTypes[mime] = struct{}{}
+		}
 		for mime := range directResponseExamples(response.Content) {
 			if mediaTypes == nil {
 				mediaTypes = make(map[string]struct{})
@@ -1403,6 +1468,24 @@ func fromV3ResponseExampleProduces(responses map[string]*openapi3.ResponseRef, c
 		mediaTypes["application/json"] = struct{}{}
 	}
 	return slices.Sorted(maps.Keys(mediaTypes))
+}
+
+// responseSchemaMediaType names the media type a Swagger 2 response takes its
+// schema from, and returns it. OpenAPI 3 gives a response one schema per media
+// type where Swagger 2 gives it a single schema, so one of them has to be
+// picked: application/json when it has a schema, as the implied default of a
+// document that declares no produces, and otherwise the first media type that
+// has one, in a stable order so that conversion stays deterministic.
+func responseSchemaMediaType(content openapi3.Content) (string, *openapi3.MediaType) {
+	if mediaType := content["application/json"]; mediaType != nil && mediaType.Schema != nil {
+		return "application/json", mediaType
+	}
+	for _, mime := range slices.Sorted(maps.Keys(content)) {
+		if mediaType := content[mime]; mediaType != nil && mediaType.Schema != nil {
+			return mime, mediaType
+		}
+	}
+	return "", nil
 }
 
 // directResponseExamples visits only examples that Swagger can represent
@@ -1597,10 +1680,8 @@ func FromV3Response(ref *openapi3.ResponseRef, components *openapi3.Components) 
 		Description: description,
 		Extensions:  stripNonExtensions(response.Extensions),
 	}
-	if content := response.Content; content != nil {
-		if ct := content["application/json"]; ct != nil {
-			result.Schema, _ = FromV3SchemaRef(ct.Schema, components)
-		}
+	if _, mediaType := responseSchemaMediaType(response.Content); mediaType != nil {
+		result.Schema, _ = FromV3SchemaRef(mediaType.Schema, components)
 	}
 	for mime, example := range directResponseExamples(response.Content) {
 		if result.Examples == nil {
