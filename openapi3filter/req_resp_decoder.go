@@ -1792,10 +1792,40 @@ func decodeProperty(dec valueDecoder, name string, prop *openapi3.SchemaRef, enc
 	return decodeValue(dec, name, sm, prop, false)
 }
 
+// multipartProperties returns the properties declared by a schema and by its allOf subschemas, at any depth.
+// When a property is declared more than once, the first one with a type or contentMediaType is used.
+// The outermost allOf comes first and the properties of the schema itself come last.
+func multipartProperties(schema *openapi3.Schema) openapi3.Schemas {
+	properties := make(openapi3.Schemas)
+	typed := func(prop *openapi3.SchemaRef) bool {
+		return prop.Value.Type != nil || prop.Value.ContentMediaType != ""
+	}
+	add := func(schema *openapi3.Schema) {
+		for name, prop := range schema.Properties {
+			if first, exists := properties[name]; !exists || !typed(first) && typed(prop) {
+				properties[name] = prop
+			}
+		}
+	}
+	seen := []*openapi3.Schema{schema} // An allOf can refer back to itself.
+	for i := 0; i < len(seen); i++ {
+		for _, sr := range seen[i].AllOf {
+			if !slices.Contains(seen, sr.Value) {
+				seen = append(seen, sr.Value)
+				add(sr.Value)
+			}
+		}
+	}
+	add(schema)
+	return properties
+}
+
 func MultipartBodyDecoder(body io.Reader, header http.Header, schema *openapi3.SchemaRef, encFn EncodingFn) (any, error) {
 	if schema == nil || schema.Value == nil || !schema.Value.Type.Is("object") {
 		return nil, errors.New("unsupported schema of request body")
 	}
+
+	properties := multipartProperties(schema.Value)
 
 	// Parse form.
 	values := make(map[string][]any)
@@ -1824,44 +1854,32 @@ func MultipartBodyDecoder(body io.Reader, header http.Header, schema *openapi3.S
 		subEncFn := func(string) *openapi3.Encoding { return enc }
 
 		var valueSchema *openapi3.SchemaRef
-		if len(schema.Value.AllOf) > 0 {
-			var exists bool
-			for _, sr := range schema.Value.AllOf {
-				if valueSchema, exists = sr.Value.Properties[name]; exists {
-					break
+		// If the property's schema has type "array" it is means that the form contains a few parts with the same name.
+		// Every such part has a type that is defined by an items schema in the property's schema.
+		var exists bool
+		if valueSchema, exists = properties[name]; !exists {
+			if anyProperties := schema.Value.AdditionalProperties.Has; anyProperties != nil {
+				switch *anyProperties {
+				case true:
+					// additionalProperties: true
+					continue
+				default:
+					// additionalProperties: false
+					return nil, &ParseError{Kind: KindOther, Cause: fmt.Errorf("part %s: undefined", name)}
 				}
 			}
-			if !exists {
+			if schema.Value.AdditionalProperties.Schema == nil {
 				return nil, &ParseError{Kind: KindOther, Cause: fmt.Errorf("part %s: undefined", name)}
 			}
-		} else {
-			// If the property's schema has type "array" it is means that the form contains a few parts with the same name.
-			// Every such part has a type that is defined by an items schema in the property's schema.
-			var exists bool
-			if valueSchema, exists = schema.Value.Properties[name]; !exists {
-				if anyProperties := schema.Value.AdditionalProperties.Has; anyProperties != nil {
-					switch *anyProperties {
-					case true:
-						// additionalProperties: true
-						continue
-					default:
-						// additionalProperties: false
-						return nil, &ParseError{Kind: KindOther, Cause: fmt.Errorf("part %s: undefined", name)}
-					}
-				}
-				if schema.Value.AdditionalProperties.Schema == nil {
-					return nil, &ParseError{Kind: KindOther, Cause: fmt.Errorf("part %s: undefined", name)}
-				}
-				if valueSchema, exists = schema.Value.AdditionalProperties.Schema.Value.Properties[name]; !exists {
-					return nil, &ParseError{Kind: KindOther, Cause: fmt.Errorf("part %s: undefined", name)}
-				}
+			if valueSchema, exists = schema.Value.AdditionalProperties.Schema.Value.Properties[name]; !exists {
+				return nil, &ParseError{Kind: KindOther, Cause: fmt.Errorf("part %s: undefined", name)}
 			}
-			if valueSchema.Value.Type.Is("array") {
-				if valueSchema.Value.Items == nil {
-					return nil, fmt.Errorf("unsupported schema of multipart part %q: array items required", name)
-				}
-				valueSchema = valueSchema.Value.Items
+		}
+		if valueSchema.Value.Type.Is("array") {
+			if valueSchema.Value.Items == nil {
+				return nil, fmt.Errorf("unsupported schema of multipart part %q: array items required", name)
 			}
+			valueSchema = valueSchema.Value.Items
 		}
 
 		partHeader := http.Header(part.Header)
@@ -1886,24 +1904,13 @@ func MultipartBodyDecoder(body io.Reader, header http.Header, schema *openapi3.S
 		values[name] = append(values[name], value)
 	}
 
-	allTheProperties := make(map[string]*openapi3.SchemaRef)
-	if len(schema.Value.AllOf) > 0 {
-		for _, sr := range schema.Value.AllOf {
-			maps.Copy(allTheProperties, sr.Value.Properties)
-			if addProps := sr.Value.AdditionalProperties.Schema; addProps != nil {
-				maps.Copy(allTheProperties, addProps.Value.Properties)
-			}
-		}
-	} else {
-		maps.Copy(allTheProperties, schema.Value.Properties)
-		if addProps := schema.Value.AdditionalProperties.Schema; addProps != nil {
-			maps.Copy(allTheProperties, addProps.Value.Properties)
-		}
+	if addProps := schema.Value.AdditionalProperties.Schema; addProps != nil {
+		maps.Copy(properties, addProps.Value.Properties)
 	}
 
 	// Make an object value from form values.
 	obj := make(map[string]any)
-	for name, prop := range allTheProperties {
+	for name, prop := range properties {
 		vv := values[name]
 		if len(vv) == 0 {
 			continue
