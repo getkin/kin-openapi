@@ -3424,6 +3424,19 @@ func (x *SchemaRef) RefPath() *url.URL
 func (x *SchemaRef) RefString() string
     RefString returns the $ref value.
 
+func (sr *SchemaRef) ToJSONSchema(components Schemas) (json.RawMessage, error)
+    ToJSONSchema exports an OpenAPI 3.1 Schema Object as a standalone JSON
+    Schema Draft 2020-12 document. Pass the source document's Components.Schemas
+    to resolve component references. OpenAPI annotations and extensions are
+    retained as annotations. The source document is not modified.
+
+        schemas := doc.Components.Schemas
+        data, err := schemas["CreateThingRequest"].ToJSONSchema(schemas)
+
+    Only references to components in that document are bundled. Other
+    references, nested resources with their own $id, $dynamicRef, and dialects
+    other than Draft 2020-12 and the OpenAPI dialect are not supported.
+
 func (x *SchemaRef) UnmarshalJSON(data []byte) error
     UnmarshalJSON sets SchemaRef to a copy of data.
 
