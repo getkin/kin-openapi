@@ -91,7 +91,7 @@ type Schema struct {
 	Title        string        `json:"title,omitempty,case:strict" yaml:"title,omitempty"`
 	Format       string        `json:"format,omitempty,case:strict" yaml:"format,omitempty"`
 	Description  string        `json:"description,omitempty,case:strict" yaml:"description,omitempty"`
-	Enum         []any         `json:"enum,omitempty,case:strict" yaml:"enum,omitempty"`
+	Enum         []any         `json:"enum,omitempty,case:strict" yaml:"enum,omitempty"` // nil omits enum; a non-nil empty slice encodes as []
 	Default      any           `json:"default,omitempty,case:strict" yaml:"default,omitempty"`
 	Example      any           `json:"example,omitempty,case:strict" yaml:"example,omitempty"`
 	ExternalDocs *ExternalDocs `json:"externalDocs,omitempty,case:strict" yaml:"externalDocs,omitempty"`
@@ -577,7 +577,7 @@ func (schema Schema) MarshalYAML() (any, error) {
 	if x := schema.Description; len(x) != 0 {
 		m["description"] = x
 	}
-	if x := schema.Enum; len(x) != 0 {
+	if x := schema.Enum; x != nil {
 		m["enum"] = x
 	}
 	if x := schema.Default; x != nil {
