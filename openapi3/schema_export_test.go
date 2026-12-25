@@ -53,7 +53,8 @@ components:
         - {type: array, items: {$ref: '#/components/schemas/Node'}}
     Leaf: {type: string, minLength: 2}
 `
-	doc, err := openapi3.NewLoader().LoadFromData([]byte(spec))
+	loader := openapi3.NewLoader()
+	doc, err := loader.LoadFromData([]byte(spec))
 	require.NoError(t, err)
 	before, err := json.Marshal(doc)
 	require.NoError(t, err)
