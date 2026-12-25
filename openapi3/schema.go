@@ -83,6 +83,10 @@ type Schema struct {
 	// sets it. It is empty where neither names a dialect.
 	inheritedDialect string
 
+	// constExplicitlyNull distinguishes an explicit "const": null from an absent
+	// const keyword; a non-nil Const assigned later takes precedence.
+	constExplicitlyNull bool
+
 	OneOf        SchemaRefs    `json:"oneOf,omitempty,case:strict" yaml:"oneOf,omitempty"`
 	AnyOf        SchemaRefs    `json:"anyOf,omitempty,case:strict" yaml:"anyOf,omitempty"`
 	AllOf        SchemaRefs    `json:"allOf,omitempty,case:strict" yaml:"allOf,omitempty"`
@@ -677,6 +681,8 @@ func (schema Schema) MarshalYAML() (any, error) {
 	// OpenAPI 3.1 / JSON Schema 2020-12 fields
 	if x := schema.Const; x != nil {
 		m["const"] = x
+	} else if schema.constExplicitlyNull {
+		m["const"] = nil
 	}
 	if x := schema.Examples; len(x) != 0 {
 		m["examples"] = x
@@ -845,6 +851,9 @@ func (schema *Schema) UnmarshalJSON(data []byte) error {
 	delete(x.Extensions, "discriminator")
 
 	// OpenAPI 3.1 / JSON Schema 2020-12 fields
+	if value, present := x.Extensions["const"]; present && value == nil {
+		x.constExplicitlyNull = true
+	}
 	delete(x.Extensions, "const")
 	delete(x.Extensions, "examples")
 	delete(x.Extensions, "prefixItems")
@@ -1396,6 +1405,11 @@ func (schema *Schema) permitsNull(settings *schemaValidationSettings) bool {
 	return schema.Nullable || schema.Type.IncludesNull()
 }
 
+// hasConst reports whether the schema carries a const keyword, including null.
+func (schema *Schema) hasConst() bool {
+	return schema.Const != nil || schema.constExplicitlyNull
+}
+
 // IsEmpty tells whether schema is equivalent to the empty schema `{}`.
 func (schema *Schema) IsEmpty() bool {
 	return schema.isEmpty(make(map[*Schema]struct{}))
@@ -1419,7 +1433,7 @@ func (schema *Schema) isEmpty(visiting map[*Schema]struct{}) bool {
 		schema.MinItems != 0 || schema.MaxItems != nil ||
 		len(schema.Required) != 0 ||
 		schema.MinProps != 0 || schema.MaxProps != nil ||
-		schema.Const != nil {
+		schema.hasConst() {
 		return false
 	}
 	if n := schema.Not; n != nil && n.Value != nil && !n.Value.isEmpty(visiting) {
@@ -1615,7 +1629,7 @@ func (schema *Schema) validate(ctx context.Context, visited map[*Schema]struct{}
 		if schema.ExclusiveMax.Value != nil { // In 3.0 but only as bool
 			return visited, newExclusiveBoundNumberFor31Plus("exclusiveMaximum", schema.Origin)
 		}
-		if schema.Const != nil {
+		if schema.hasConst() {
 			if err := reject("const"); err != nil {
 				return visited, err
 			}
