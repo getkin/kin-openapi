@@ -238,7 +238,7 @@ func TestValidationError_SchemaFieldFor31PlusLeaves(t *testing.T) {
 	cases := []tc{
 		{
 			name:   "const",
-			schema: &openapi3.Schema{Const: "x"},
+			schema: &openapi3.Schema{Const: new(any("x"))},
 			leafCheck: func(t *testing.T, err error) {
 				var l *openapi3.ConstFieldFor31Plus
 				require.True(t, errors.As(err, &l))

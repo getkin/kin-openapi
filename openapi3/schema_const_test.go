@@ -14,7 +14,7 @@ import (
 func TestSchemaConst_BuiltInValidatorIgnoresIt(t *testing.T) {
 	t.Parallel()
 
-	schema := &openapi3.Schema{Const: "production"}
+	schema := &openapi3.Schema{Const: new(any("production"))}
 	err := schema.VisitJSON("development")
 	require.NoError(t, err)
 	err = schema.VisitJSON("development", openapi3.EnableJSONSchema2020())
@@ -28,7 +28,7 @@ func TestSchemaConst_JSONSchema2020(t *testing.T) {
 
 	t.Run("string const", func(t *testing.T) {
 		schema := &openapi3.Schema{
-			Const: "production",
+			Const: new(any("production")),
 		}
 
 		err := schema.VisitJSON("production", opt)
@@ -41,7 +41,7 @@ func TestSchemaConst_JSONSchema2020(t *testing.T) {
 
 	t.Run("number const", func(t *testing.T) {
 		schema := &openapi3.Schema{
-			Const: float64(42),
+			Const: new(any(float64(42))),
 		}
 
 		err := schema.VisitJSON(float64(42), opt)
@@ -53,7 +53,7 @@ func TestSchemaConst_JSONSchema2020(t *testing.T) {
 
 	t.Run("boolean const", func(t *testing.T) {
 		schema := &openapi3.Schema{
-			Const: true,
+			Const: new(any(true)),
 		}
 
 		err := schema.VisitJSON(true, opt)
@@ -72,11 +72,19 @@ func TestSchemaConst_JSONSchema2020(t *testing.T) {
 		// nil const means "not set", so this should pass as empty schema
 		err := schema.VisitJSON(nil, opt)
 		require.NoError(t, err)
+
+		// const: null, set from Go
+		schema = &openapi3.Schema{Const: new(any)}
+		require.NoError(t, schema.VisitJSON(nil, opt))
+		require.ErrorContains(t, schema.VisitJSON("x", opt), "value must be <nil>")
+		raw, err := json.Marshal(schema)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"const":null}`, string(raw))
 	})
 
 	t.Run("object const", func(t *testing.T) {
 		schema := &openapi3.Schema{
-			Const: map[string]any{"key": "value"},
+			Const: new(any(map[string]any{"key": "value"})),
 		}
 
 		err := schema.VisitJSON(map[string]any{"key": "value"}, opt)
@@ -89,7 +97,7 @@ func TestSchemaConst_JSONSchema2020(t *testing.T) {
 	t.Run("const with type constraint", func(t *testing.T) {
 		schema := &openapi3.Schema{
 			Type:  &openapi3.Types{"string"},
-			Const: "fixed",
+			Const: new(any("fixed")),
 		}
 
 		err := schema.VisitJSON("fixed", opt)
@@ -102,7 +110,7 @@ func TestSchemaConst_JSONSchema2020(t *testing.T) {
 	t.Run("const with multiError", func(t *testing.T) {
 		schema := &openapi3.Schema{
 			Type:  &openapi3.Types{"string"},
-			Const: "fixed",
+			Const: new(any("fixed")),
 		}
 
 		err := schema.VisitJSON("other", opt, openapi3.MultiErrors())
@@ -150,6 +158,15 @@ func TestSchemaConstNull(t *testing.T) {
 			checkNull(t, &reloaded)
 		})
 	}
+
+	t.Run("yaml number", func(t *testing.T) {
+		doc := load(t, "openapi: 3.1.0\ninfo: {title: t, version: '1'}\npaths: {}\ncomponents:\n  schemas:\n    S: {const: 5}\n")
+		s := doc.Components.Schemas["S"].Value
+		require.Equal(t, new(any(float64(5))), s.Const)
+		value, err := s.JSONLookup("const")
+		require.NoError(t, err)
+		require.Equal(t, float64(5), value)
+	})
 
 	t.Run("yaml null forms and quoted null", func(t *testing.T) {
 		const spec = `
@@ -203,7 +220,7 @@ components:
 
 		var overridden openapi3.Schema
 		require.NoError(t, json.Unmarshal([]byte(`{"const":null}`), &overridden))
-		overridden.Const = "override"
+		overridden.Const = new(any("override"))
 		raw, err = json.Marshal(&overridden)
 		require.NoError(t, err)
 		require.JSONEq(t, `{"const":"override"}`, string(raw))

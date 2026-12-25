@@ -487,7 +487,7 @@ func schemaUsesJSONSchema2020Features(schema *Schema) bool {
 var errJSONSchema2020FeatureFound = errors.New("json schema 2020 validation keyword found")
 
 func schemaHasJSONSchema2020FallbackGuardKeyword(schema *Schema) bool {
-	return schema.hasConst() ||
+	return schema.Const != nil ||
 		len(schema.PrefixItems) != 0 || schema.Contains != nil ||
 		len(schema.PatternProperties) != 0 ||
 		len(schema.DependentSchemas) != 0 || schema.PropertyNames != nil ||
