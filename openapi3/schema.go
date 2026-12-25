@@ -132,7 +132,7 @@ type Schema struct {
 	AdditionalProperties AdditionalProperties `json:"additionalProperties,omitempty,case:strict" yaml:"additionalProperties,omitempty"`
 	Discriminator        *Discriminator       `json:"discriminator,omitempty,case:strict" yaml:"discriminator,omitempty"`
 
-	Const                 any        `json:"const,omitempty,case:strict" yaml:"const,omitempty"`                                 // OpenAPI >=3.1
+	Const                 *any       `json:"const,omitempty,case:strict" yaml:"const,omitempty"`                                 // OpenAPI >=3.1
 	Examples              []any      `json:"examples,omitempty,case:strict" yaml:"examples,omitempty"`                           // OpenAPI >=3.1
 	PrefixItems           SchemaRefs `json:"prefixItems,omitempty,case:strict" yaml:"prefixItems,omitempty"`                     // OpenAPI >=3.1
 	Contains              *SchemaRef `json:"contains,omitempty,case:strict" yaml:"contains,omitempty"`                           // OpenAPI >=3.1
@@ -676,7 +676,7 @@ func (schema Schema) MarshalYAML() (any, error) {
 
 	// OpenAPI 3.1 / JSON Schema 2020-12 fields
 	if x := schema.Const; x != nil {
-		m["const"] = x
+		m["const"] = *x
 	}
 	if x := schema.Examples; len(x) != 0 {
 		m["examples"] = x
@@ -845,6 +845,9 @@ func (schema *Schema) UnmarshalJSON(data []byte) error {
 	delete(x.Extensions, "discriminator")
 
 	// OpenAPI 3.1 / JSON Schema 2020-12 fields
+	if _, present := x.Extensions["const"]; present && x.Const == nil {
+		x.Const = new(any) // const: null
+	}
 	delete(x.Extensions, "const")
 	delete(x.Extensions, "examples")
 	delete(x.Extensions, "prefixItems")
@@ -975,7 +978,10 @@ func (schema Schema) JSONLookup(token string) (any, error) {
 
 	// OpenAPI 3.1 / JSON Schema 2020-12 fields
 	case "const":
-		return schema.Const, nil
+		if schema.Const == nil {
+			return nil, nil
+		}
+		return *schema.Const, nil
 	case "examples":
 		return schema.Examples, nil
 	case "prefixItems":

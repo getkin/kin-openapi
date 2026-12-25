@@ -320,6 +320,9 @@ func normalizeAnyFields(out any) error {
 		if !f.CanSet() {
 			continue
 		}
+		if f.Kind() == reflect.Pointer && f.Type().Elem().Kind() == reflect.Interface && !f.IsNil() {
+			f = f.Elem() // *any
+		}
 		switch f.Kind() {
 		case reflect.Interface:
 			if f.IsNil() {

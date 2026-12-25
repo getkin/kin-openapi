@@ -1363,7 +1363,7 @@ func constraintTypes(schema *openapi3.SchemaRef) []string {
 		consider(value)
 	}
 	if schema.Value.Const != nil {
-		consider(schema.Value.Const)
+		consider(*schema.Value.Const)
 	}
 	typs := make([]string, 0, 5)
 	if _, ok := seen[openapi3.TypeBoolean]; ok {

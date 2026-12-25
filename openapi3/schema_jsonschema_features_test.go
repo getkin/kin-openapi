@@ -13,7 +13,7 @@ func TestSchemaUsesJSONSchema2020Features(t *testing.T) {
 		name   string
 		schema *Schema
 	}{
-		{"const", &Schema{Const: false}},
+		{"const", &Schema{Const: new(any(false))}},
 		{"prefixItems", &Schema{PrefixItems: SchemaRefs{ref()}}},
 		{"contains", &Schema{Contains: ref()}},
 		{"patternProperties", &Schema{PatternProperties: Schemas{"^x": ref()}}},
