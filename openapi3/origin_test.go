@@ -599,7 +599,7 @@ components:
 	schema := doc.Components.Schemas["Foo"].Value
 	require.NotNil(t, schema)
 
-	constMap, ok := schema.Const.(map[string]any)
+	constMap, ok := (*schema.Const).(map[string]any)
 	require.True(t, ok)
 	require.NotContains(t, constMap, originKey)
 

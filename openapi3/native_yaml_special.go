@@ -142,7 +142,9 @@ func (schema *Schema) UnmarshalYAML(node *yaml.Node) error {
 		return err
 	}
 	schema.Extensions, schema.Origin = ext, originFromNode(node, nativeOriginFile())
-	schema.constExplicitlyNull = schema.Const == nil && mappingValue(node, "const") != nil
+	if schema.Const == nil && mappingValue(node, "const") != nil {
+		schema.Const = new(any) // const: null
+	}
 	setChildOriginKeys(node, schema, nativeOriginFile())
 	return nil
 }
