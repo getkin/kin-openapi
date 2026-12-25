@@ -1733,7 +1733,31 @@ func UrlencodedBodyDecoder(body io.Reader, header http.Header, schema *openapi3.
 		}
 	}
 
+	if has := schema.Value.AdditionalProperties.Has; has != nil && !*has && len(schema.Value.PatternProperties) == 0 {
+		addUndeclaredFields(values, schema.Value.Properties, obj, encFn)
+	}
+
 	return obj, nil
+}
+
+// addUndeclaredFields adds to obj the form fields that properties does not
+// declare, for additionalProperties: false to reject them.
+func addUndeclaredFields(values url.Values, properties openapi3.Schemas, obj map[string]any, encFn EncodingFn) {
+	for name, prop := range properties {
+		if typ := prop.Value.Type; (typ.IsEmpty() || typ.Includes("object")) && !urlencodedObjectEncoded(encFn, name) {
+			// The property may be an object spread over the whole form:
+			// any field could be one of its own.
+			return
+		}
+	}
+	for name := range values {
+		declared := slices.ContainsFunc(slices.Collect(maps.Keys(properties)), func(prop string) bool {
+			return name == prop || strings.HasPrefix(name, prop+"[") // "d[k]" belongs to the deepObject d
+		})
+		if _, ok := obj[name]; !ok && !declared {
+			obj[name] = values.Get(name)
+		}
+	}
 }
 
 // decodeSchemaConstructs tries to decode properties based on provided schemas.
