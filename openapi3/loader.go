@@ -1980,6 +1980,7 @@ func applySiblingSchemaFields(dst, sibling *Schema, presentFields []string) {
 			dst.Discriminator = sibling.Discriminator
 		case "const":
 			dst.Const = sibling.Const
+			dst.constExplicitlyNull = sibling.constExplicitlyNull
 		case "examples":
 			dst.Examples = sibling.Examples
 		case "prefixItems":
