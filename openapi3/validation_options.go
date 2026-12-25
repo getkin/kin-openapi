@@ -19,6 +19,21 @@ type ValidationOptions struct {
 	multiErrorEnabled                                bool
 	regexCompilerFunc                                RegexCompilerFunc
 	extraSiblingFieldsAllowed                        map[string]struct{}
+
+	// validSchemas are the schemas found valid, along with all the schemas they
+	// refer to, while validating a document. It is nil outside of T.Validate.
+	validSchemas map[validSchemaKey]struct{}
+}
+
+// validSchemaKey has the direction because it decides whether the examples and
+// defaults of a schema are valid: they can break readOnly or writeOnly.
+type validSchemaKey struct {
+	schema       *Schema
+	asReq, asRes bool
+}
+
+func (options *ValidationOptions) validSchemaKey(schema *Schema) validSchemaKey {
+	return validSchemaKey{schema, options.examplesValidationAsReq, options.examplesValidationAsRes}
 }
 
 type validationOptionsKey struct{}
@@ -174,6 +189,14 @@ func WithValidationOptions(ctx context.Context, opts ...ValidationOption) contex
 		opt(options)
 	}
 	return context.WithValue(ctx, validationOptionsKey{}, options)
+}
+
+// withValidSchemas makes the validations done with the returned context skip the
+// schemas already found valid with it.
+func withValidSchemas(ctx context.Context) context.Context {
+	options := *getValidationOptions(ctx)
+	options.validSchemas = make(map[validSchemaKey]struct{})
+	return context.WithValue(ctx, validationOptionsKey{}, &options)
 }
 
 func getValidationOptions(ctx context.Context) *ValidationOptions {

@@ -1537,8 +1537,16 @@ func (schema *Schema) Validate(ctx context.Context, opts ...ValidationOption) er
 	ctx = WithValidationOptions(ctx, opts...)
 
 	// Perform schema validation with the options in context
-	_, err := schema.validate(ctx, make(map[*Schema]struct{}))
-	return err
+	visited, err := schema.validate(ctx, make(map[*Schema]struct{}))
+	if err != nil {
+		return err
+	}
+	if options := getValidationOptions(ctx); options.validSchemas != nil {
+		for schema := range visited {
+			options.validSchemas[options.validSchemaKey(schema)] = struct{}{}
+		}
+	}
+	return nil
 }
 
 // returns the updated set of visited schemas and an error if Schema does not comply with the OpenAPI spec.
@@ -1549,6 +1557,9 @@ func (schema *Schema) validate(ctx context.Context, visited map[*Schema]struct{}
 	}
 
 	validationOpts := getValidationOptions(ctx)
+	if _, ok := validationOpts.validSchemas[validationOpts.validSchemaKey(schema)]; ok {
+		return visited, nil
+	}
 
 	visited[schema] = struct{}{}
 
