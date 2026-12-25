@@ -1153,7 +1153,7 @@ func FromV3SchemaRef(schema *openapi3.SchemaRef, components *openapi3.Components
 	}
 
 	if v := schema.Value.Items; v != nil {
-		v2Schema.Items, _ = FromV3SchemaRef(v, components)
+		v2Schema.Items = fromV3NonFormSchemaRef(v, components)
 	}
 
 	keys := make([]string, 0, len(schema.Value.Properties))
@@ -1162,14 +1162,14 @@ func FromV3SchemaRef(schema *openapi3.SchemaRef, components *openapi3.Components
 	}
 	slices.Sort(keys)
 	for _, key := range keys {
-		property, _ := FromV3SchemaRef(schema.Value.Properties[key], components)
+		property := fromV3NonFormSchemaRef(schema.Value.Properties[key], components)
 		if property != nil {
 			v2Schema.Properties[key] = property
 		}
 	}
 
 	for i, v := range schema.Value.AllOf {
-		v2Schema.AllOf[i], _ = FromV3SchemaRef(v, components)
+		v2Schema.AllOf[i] = fromV3NonFormSchemaRef(v, components)
 	}
 	if schema.Value.PermitsNull() {
 		if v2Schema.Extensions == nil {
@@ -1182,6 +1182,34 @@ func FromV3SchemaRef(schema *openapi3.SchemaRef, components *openapi3.Components
 		Extensions: schema.Extensions,
 		Value:      v2Schema,
 	}, nil
+}
+
+// fromV3NonFormSchemaRef converts a schema that is not the one of a form field.
+// FromV3SchemaRef makes a formData parameter of a binary string, which only a
+// form field may become: anywhere else it stays a string of format binary.
+func fromV3NonFormSchemaRef(schema *openapi3.SchemaRef, components *openapi3.Components) *openapi2.SchemaRef {
+	result, parameter := FromV3SchemaRef(schema, components)
+	if parameter == nil {
+		return result
+	}
+	value := schema.Value
+	if parameter.Ref != "" {
+		value = components.Schemas[getParameterNameFromNewRef(schema.Ref)].Value
+		if !value.Type.Is("string") {
+			// FromV3Schemas keeps this one as a definition.
+			return &openapi2.SchemaRef{Ref: FromV3Ref(schema.Ref)}
+		}
+	}
+	// A binary component has no definition to refer to, so it is written out,
+	// without what ToV3 records on the schema of a form field and without the
+	// subschemas, which say nothing about a string and may be recursive.
+	binary := *value
+	binary.Format = ""
+	binary.Extensions = formFieldExtensions(value.Extensions)
+	binary.Required, binary.Properties, binary.Items, binary.AllOf = nil, nil, nil, nil
+	result, _ = FromV3SchemaRef(&openapi3.SchemaRef{Value: &binary}, components)
+	result.Value.Format = value.Format
+	return result
 }
 
 // fromV3Discriminator returns the name of the property that tells the schemas
@@ -1310,7 +1338,7 @@ func FromV3RequestBodyFormData(mediaType *openapi3.MediaType) openapi2.Parameter
 
 		var v2Items *openapi2.SchemaRef
 		if val.Items != nil {
-			v2Items, _ = FromV3SchemaRef(val.Items, nil)
+			v2Items = fromV3NonFormSchemaRef(val.Items, nil)
 		}
 		parameter := &openapi2.Parameter{
 			Name:         propName,
@@ -1517,7 +1545,7 @@ func FromV3RequestBody(name string, requestBodyRef *openapi3.RequestBodyRef, med
 	}
 
 	if mediaType != nil {
-		result.Schema, _ = FromV3SchemaRef(mediaType.Schema, components)
+		result.Schema = fromV3NonFormSchemaRef(mediaType.Schema, components)
 	}
 	return result, nil
 }
@@ -1658,7 +1686,11 @@ func FromV3Response(ref *openapi3.ResponseRef, components *openapi3.Components) 
 		Extensions:  stripNonExtensions(response.Extensions),
 	}
 	if _, mediaType := responseSchemaMediaType(response.Content); mediaType != nil {
-		result.Schema, _ = FromV3SchemaRef(mediaType.Schema, components)
+		result.Schema = fromV3NonFormSchemaRef(mediaType.Schema, components)
+		// Swagger 2.0 writes a response that is a file as type file.
+		if schema := result.Schema; schema != nil && schema.Value != nil && schema.Value.Type.Is("string") && schema.Value.Format == "binary" {
+			schema.Value.Type, schema.Value.Format = &openapi3.Types{"file"}, ""
+		}
 	}
 	for mime, example := range directResponseExamples(response.Content) {
 		if result.Examples == nil {
