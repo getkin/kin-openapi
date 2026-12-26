@@ -171,10 +171,18 @@ func (g *Generator) NewSchemaRefForValue(value any, schemas openapi3.Schemas) (*
 				}
 			}
 		}
-		if strings.HasPrefix(ref.Ref, "#/components/schemas/") {
-			ref.Value = nil
-		} else {
+		if !strings.HasPrefix(ref.Ref, "#/components/schemas/") {
 			ref.Ref = ""
+		}
+	}
+	// Recursive references may precede their definitions. Resolve them only
+	// after collecting all components, keeping Ref for marshaling.
+	for _, ref := range g.schemaRefOrder {
+		if name, ok := strings.CutPrefix(ref.Ref, "#/components/schemas/"); ok {
+			ref.Value = nil
+			if component := schemas[name]; component != nil {
+				ref.Value = component.Value
+			}
 		}
 	}
 	return ref, nil
