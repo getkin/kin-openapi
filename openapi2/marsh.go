@@ -12,7 +12,9 @@ func unmarshalError(jsonUnmarshalErr error) error {
 	if before, after, found := strings.Cut(jsonUnmarshalErr.Error(), "Bis"); found && before != "" {
 		before = strings.ReplaceAll(before, " Go struct ", " ")
 		before = strings.ReplaceAll(before, " Go ", " ")
-		return fmt.Errorf("%s%s", before, strings.ReplaceAll(after, "Bis", ""))
+		after = strings.ReplaceAll(after, "Bis", "")
+		after = strings.ReplaceAll(after, ".Fields.", ".") // Embedded in SecuritySchemeBis
+		return fmt.Errorf("%s%s", before, after)
 	}
 	return jsonUnmarshalErr
 }

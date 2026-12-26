@@ -18,5 +18,8 @@ func TestErrorsLocateValuesWithinMaps(t *testing.T) {
 		var doc openapi2.T
 		err := json.Unmarshal([]byte(`{"paths":{`+extension+`"/a":{"get":{"responses":{"200":{"schema":{"items":[1]}}}}}}}`), &doc)
 		require.ErrorContains(t, err, `.paths.~1a.get.responses.200.schema.items`)
+
+		err = json.Unmarshal([]byte(`{"securityDefinitions":{"oauth":{"scopes":{`+extension+`"read":42}}}}`), &doc)
+		require.ErrorContains(t, err, `.securityDefinitions.oauth.scopes.read`)
 	}
 }
