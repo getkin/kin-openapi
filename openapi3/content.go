@@ -73,7 +73,7 @@ func NewContentWithFormDataSchemaRef(schema *SchemaRef) Content {
 //  3. its type wildcard (e.g. "application/*")
 //  4. the full wildcard "*/*"
 //
-// An empty mime matches only "*/*". A mime without a subtype matches nothing.
+// An empty mime matches only "*/*". Otherwise, wildcards require both type and subtype.
 // Content.Validate rejects keys that would make a match ambiguous.
 func (content Content) Get(mime string) *MediaType {
 	if mime == "" {
