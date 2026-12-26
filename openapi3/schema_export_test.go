@@ -629,3 +629,89 @@ func TestSchemaRefToJSONSchemaMalformedSchemaContainers(t *testing.T) {
 		require.Empty(t, data)
 	}
 }
+
+func TestSchemaRefToJSONSchemaDuplicateCopiedComponentAnchors(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []*openapi3.SchemaRef{
+		{Value: &openapi3.Schema{Properties: openapi3.Schemas{
+			"a": {Value: &openapi3.Schema{Anchor: "same"}},
+			"b": {Value: &openapi3.Schema{Anchor: "same"}},
+		}}},
+		{Value: &openapi3.Schema{Anchor: "same", DynamicAnchor: "same"}},
+	} {
+		components := openapi3.Schemas{"Bad": bad}
+		for _, root := range []*openapi3.SchemaRef{bad, {Ref: "#/components/schemas/Bad"}} {
+			data, err := root.ToJSONSchema(components)
+			require.ErrorContains(t, err, "duplicate schema anchor")
+			require.Empty(t, data)
+		}
+	}
+	root := &openapi3.SchemaRef{Value: &openapi3.Schema{Anchor: "invalid name"}}
+	_, err := root.ToJSONSchema(nil)
+	require.ErrorContains(t, err, "invalid schema anchor")
+}
+
+func TestSchemaRefToJSONSchemaMalformedSiblingKeywordValues(t *testing.T) {
+	t.Parallel()
+	components := openapi3.Schemas{"Base": {Value: openapi3.NewStringSchema()}}
+	for _, item := range []struct{ keyword, value string }{
+		{"allOf", "[]"}, {"anyOf", "[]"}, {"oneOf", "[]"}, {"prefixItems", "[]"}, {"type", "[]"},
+		{"type", "null"}, {"enum", "null"}, {"required", "null"},
+		{"minimum", "null"}, {"maximum", "null"}, {"exclusiveMinimum", "null"}, {"exclusiveMaximum", "null"},
+		{"multipleOf", "null"}, {"minLength", "null"}, {"maxLength", "null"}, {"pattern", "null"}, {"format", "null"},
+		{"minItems", "null"}, {"maxItems", "null"}, {"uniqueItems", "null"}, {"minProperties", "null"}, {"maxProperties", "null"},
+		{"dependentRequired", "null"}, {"minContains", "null"}, {"maxContains", "null"},
+		{"title", "null"}, {"description", "null"}, {"readOnly", "null"}, {"writeOnly", "null"},
+		{"deprecated", "null"}, {"examples", "null"}, {"$comment", "null"}, {"contentEncoding", "null"}, {"contentMediaType", "null"},
+	} {
+		t.Run(item.keyword+"/"+item.value, func(t *testing.T) {
+			source := fmt.Sprintf(`{"$ref":"#/components/schemas/Base",%q:%s}`, item.keyword, item.value)
+			var ref openapi3.SchemaRef
+			require.NoError(t, json.Unmarshal([]byte(source), &ref))
+			data, err := ref.ToJSONSchema(components)
+			require.Error(t, err)
+			require.Empty(t, data)
+			spec := fmt.Sprintf(`{"openapi":"3.1.0","info":{"title":"Check","version":"1"},"paths":{},"components":{"schemas":{"Base":{"type":"string"},"Root":%s}}}`, source)
+			doc, err := openapi3.NewLoader().LoadFromData([]byte(spec))
+			require.NoError(t, err)
+			data, err = doc.Components.Schemas["Root"].ToJSONSchema(doc.Components.Schemas)
+			require.Error(t, err)
+			require.Empty(t, data)
+		})
+	}
+}
+
+func TestSchemaRefToJSONSchemaLegalSiblingLiteralValues(t *testing.T) {
+	t.Parallel()
+	var ref openapi3.SchemaRef
+	require.NoError(t, json.Unmarshal([]byte(`{"$ref":"#/components/schemas/Base","const":null,"default":null,"example":null,"required":[],"examples":[],"dependentRequired":{"a":[]},"x-null":null}`), &ref))
+	components := openapi3.Schemas{"Base": {Value: &openapi3.Schema{}}}
+	data, err := ref.ToJSONSchema(components)
+	require.NoError(t, err)
+	compiled := compileExport(t, data)
+	require.NoError(t, compiled.Validate(nil))
+	require.Error(t, compiled.Validate("not null"))
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(data, &out))
+	for _, key := range []string{"const", "default", "example", "x-null"} {
+		require.Contains(t, out, key)
+		require.Nil(t, out[key])
+	}
+	for _, key := range []string{"required", "examples", "dependentRequired"} {
+		require.Contains(t, out, key)
+	}
+}
+
+func TestSchemaRefToJSONSchemaNonStringReferenceKeyword(t *testing.T) {
+	t.Parallel()
+	for _, value := range []any{123, nil, true, map[string]any{}, []any{}} {
+		root := &openapi3.SchemaRef{Value: &openapi3.Schema{Extensions: map[string]any{"$ref": value}}}
+		data, err := root.ToJSONSchema(nil)
+		require.ErrorContains(t, err, "$ref must be a string")
+		require.Empty(t, data)
+	}
+	root := &openapi3.SchemaRef{Value: &openapi3.Schema{DependentRequired: map[string][]string{"a": nil}}}
+	data, err := root.ToJSONSchema(nil)
+	require.ErrorContains(t, err, "dependentRequired entry")
+	require.Empty(t, data)
+}

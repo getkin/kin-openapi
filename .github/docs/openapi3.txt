@@ -3439,9 +3439,16 @@ func (sr *SchemaRef) ToJSONSchema(components Schemas) (json.RawMessage, error)
     dialects (including inherited dialects) are rejected. Relative $id values
     are valid JSON Schema, but this standalone export cannot preserve the source
     document base, so a root $id must be an absolute URI without a fragment.
-    Duplicate copied anchors are omitted after the first retained anchor,
-    since all exported references use JSON pointers. Legacy nullable: true and
-    boolean exclusiveMinimum/exclusiveMaximum are rejected.
+    Repeated anchors within the root or a single component are rejected.
+    When separately copied components share an anchor, later copies omit that
+    anchor because all exported references use JSON pointers. This method is
+    for OpenAPI 3.1 only; it cannot infer a source document's OpenAPI version.
+    Legacy nullable: true and boolean exclusiveMinimum or exclusiveMaximum
+    are rejected, but other OpenAPI 3.0 schemas may export with different
+    semantics (including active $ref siblings). The Schema representation does
+    not distinguish an absent const from an explicitly null const; this export
+    cannot recover information it has lost. This method is not a complete schema
+    validator.
 
     This is a JSON Schema export, not an MCP inputSchema adapter. If a consumer
     requires an explicit root type, export the component declaring that type;

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,9 +27,16 @@ import (
 // dialects (including inherited dialects) are rejected. Relative $id values
 // are valid JSON Schema, but this standalone export cannot preserve the source
 // document base, so a root $id must be an absolute URI without a fragment.
-// Duplicate copied anchors are omitted after the first retained anchor, since
-// all exported references use JSON pointers.
-// Legacy nullable: true and boolean exclusiveMinimum/exclusiveMaximum are rejected.
+// Repeated anchors within the root or a single component are rejected.
+// When separately copied components share an anchor, later copies omit that
+// anchor because all exported references use JSON pointers.
+// This method is for OpenAPI 3.1 only; it cannot infer a source document's
+// OpenAPI version. Legacy nullable: true and boolean exclusiveMinimum or
+// exclusiveMaximum are rejected, but other OpenAPI 3.0 schemas may export
+// with different semantics (including active $ref siblings).
+// The Schema representation does not distinguish an absent const from an
+// explicitly null const; this export cannot recover information it has lost.
+// This method is not a complete schema validator.
 //
 // This is a JSON Schema export, not an MCP inputSchema adapter. If a consumer
 // requires an explicit root type, export the component declaring that type;
@@ -56,11 +64,12 @@ func (sr *SchemaRef) ToJSONSchema(components Schemas) (json.RawMessage, error) {
 		maps.Copy(defs, existing)
 	}
 	b := schemaExport{
-		components: components,
-		names:      make(map[string]string),
-		defs:       defs,
-		anchors:    make(map[string]bool),
-		exported:   make(map[string]bool),
+		components:   components,
+		names:        make(map[string]string),
+		defs:         defs,
+		anchors:      make(map[string]bool),
+		localAnchors: make(map[string]bool),
+		exported:     make(map[string]bool),
 	}
 	for name, component := range components {
 		if component == sr {
@@ -70,8 +79,8 @@ func (sr *SchemaRef) ToJSONSchema(components Schemas) (json.RawMessage, error) {
 	if err := b.rewrite(object, "", true); err != nil {
 		return nil, err
 	}
-	b.copying = true
 	for i := 0; i < len(b.targets); i++ {
+		b.localAnchors = make(map[string]bool)
 		name := b.targets[i]
 		// Read the component as written. A loader's resolved Value can
 		// represent the target and its $ref siblings as an allOf, which
@@ -195,17 +204,28 @@ var (
 	schemaExportMapKeywords    = []string{"properties", "patternProperties", "dependentSchemas", "$defs"}
 	schemaExportListKeywords   = []string{"allOf", "anyOf", "oneOf", "prefixItems"}
 	schemaExportSingleKeywords = []string{"not", "if", "then", "else", "items", "contains", "additionalProperties", "propertyNames", "unevaluatedProperties", "unevaluatedItems", "contentSchema"}
+	schemaExportAnchorPattern  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
+	// Known typed keywords must not retain null from raw reference siblings.
+	// Literal-valued annotations (default/example), const, and unknown
+	// extension keywords may contain any JSON value.
+	schemaExportNonNullKeywords = []string{
+		"type", "enum", "required", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+		"multipleOf", "minLength", "maxLength", "pattern", "format", "minItems", "maxItems",
+		"uniqueItems", "minProperties", "maxProperties", "dependentRequired", "minContains", "maxContains",
+		"title", "description", "readOnly", "writeOnly", "deprecated", "examples", "$comment",
+		"contentEncoding", "contentMediaType", "$vocabulary",
+	}
 )
 
 type schemaExport struct {
-	components Schemas
-	names      map[string]string // empty for the root; otherwise the allocated $defs key
-	defs       map[string]any
-	targets    []string
-	nested     []string
-	anchors    map[string]bool
-	exported   map[string]bool // only actual schema-node pointers
-	copying    bool
+	components   Schemas
+	names        map[string]string // empty for the root; otherwise the allocated $defs key
+	defs         map[string]any
+	targets      []string
+	nested       []string
+	anchors      map[string]bool // names retained across exported components
+	localAnchors map[string]bool // names declared in the current source component
+	exported     map[string]bool // only actual schema-node pointers
 }
 
 func (b *schemaExport) pointer(ref string) (string, error) {
@@ -283,10 +303,14 @@ func (b *schemaExport) rewrite(node any, path string, root bool) error {
 			if !ok {
 				return fmt.Errorf("%s must be a string", keyword)
 			}
+			if !schemaExportAnchorPattern.MatchString(name) {
+				return fmt.Errorf("invalid schema anchor %q", name)
+			}
+			if b.localAnchors[name] {
+				return fmt.Errorf("duplicate schema anchor %q", name)
+			}
+			b.localAnchors[name] = true
 			if b.anchors[name] {
-				if !b.copying {
-					return fmt.Errorf("duplicate schema anchor %q", name)
-				}
 				delete(obj, keyword)
 			} else {
 				b.anchors[name] = true
@@ -315,7 +339,26 @@ func (b *schemaExport) rewrite(node any, path string, root bool) error {
 			return fmt.Errorf("cannot export OpenAPI 3.0 boolean %s as JSON Schema Draft 2020-12", keyword)
 		}
 	}
-	if ref, ok := obj["$ref"].(string); ok {
+	for _, keyword := range schemaExportNonNullKeywords {
+		if value, exists := obj[keyword]; exists && value == nil {
+			return fmt.Errorf("%s must not be null", keyword)
+		}
+	}
+	if types, ok := obj["type"].([]any); ok && len(types) == 0 {
+		return errors.New("type must not be an empty array")
+	}
+	if deps, ok := obj["dependentRequired"].(map[string]any); ok {
+		for _, name := range slices.Sorted(maps.Keys(deps)) {
+			if deps[name] == nil {
+				return fmt.Errorf("dependentRequired entry %q must not be null", name)
+			}
+		}
+	}
+	if value, exists := obj["$ref"]; exists {
+		ref, ok := value.(string)
+		if !ok {
+			return errors.New("$ref must be a string")
+		}
 		ptr, err := b.pointer(ref)
 		if err != nil {
 			return err
@@ -343,8 +386,8 @@ func (b *schemaExport) rewrite(node any, path string, root bool) error {
 	for _, key := range schemaExportListKeywords {
 		if value, exists := obj[key]; exists {
 			list, ok := value.([]any)
-			if !ok {
-				return fmt.Errorf("%s must be an array of schemas", key)
+			if !ok || len(list) == 0 {
+				return fmt.Errorf("%s must be a non-empty array of schemas", key)
 			}
 			for i, child := range list {
 				children = append(children, childSchema{child, path + "/" + key + "/" + strconv.Itoa(i)})
