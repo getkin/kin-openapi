@@ -1,10 +1,12 @@
 package nodeindex_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v4"
+	"go.yaml.in/yaml/v4/plugin/nodeend"
 
 	"github.com/getkin/kin-openapi/internal/fuzzing"
 	"github.com/getkin/kin-openapi/internal/nodeindex"
@@ -31,11 +33,18 @@ func FuzzNew(f *testing.F) {
 		if len(data) > 32<<10 {
 			t.Skip()
 		}
+		if bytes.HasPrefix(data, []byte{0xff, 0xfe}) || bytes.HasPrefix(data, []byte{0xfe, 0xff}) {
+			// The parser reads this as UTF-16, where a line is not a run of
+			// bytes that countLines can count. The loader refuses such a
+			// document before it is parsed.
+			t.Skip()
+		}
 		var root yaml.Node
-		if yaml.Unmarshal(data, &root) != nil {
+		ends := nodeend.New()
+		if yaml.Load(data, &root, yaml.WithPlugin(ends)) != nil {
 			return
 		}
-		ix := nodeindex.New(&root, data)
+		ix := nodeindex.New(&root, ends)
 		lines := countLines(data)
 
 		var walk func(n *yaml.Node) int
@@ -72,18 +81,22 @@ func FuzzNew(f *testing.F) {
 }
 
 // countLines counts lines the way the parser does: a line feed, a carriage
-// return, or the two together each end one. Counting line feeds alone reads a
-// lone carriage return as ordinary text and comes up short.
+// return, the two together, a next line (U+0085), a line separator (U+2028)
+// or a paragraph separator (U+2029) each end one.
 func countLines(data []byte) int {
 	lines := 1
 	for i := range data {
-		switch data[i] {
-		case '\n':
+		switch {
+		case data[i] == '\n':
 			lines++
-		case '\r':
+		case data[i] == '\r':
 			if i+1 < len(data) && data[i+1] == '\n' {
 				continue
 			}
+			lines++
+		case bytes.HasPrefix(data[i:], []byte("\u0085")),
+			bytes.HasPrefix(data[i:], []byte("\u2028")),
+			bytes.HasPrefix(data[i:], []byte("\u2029")):
 			lines++
 		}
 	}
