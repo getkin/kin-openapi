@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/getkin/kin-openapi/routers"
 )
 
 func Test_validateResponseHeader(t *testing.T) {
@@ -356,6 +357,24 @@ func TestValidateResponseContentHeaderMediaType(t *testing.T) {
 
 	err = validate("application/xml", "<blab/>")
 	require.ErrorContains(t, err, `unable to decode header "X-Blab" value: unsupported content type "application/xml"`)
+}
+
+func TestValidateResponseIncompleteContentType(t *testing.T) {
+	t.Parallel()
+
+	op := openapi3.NewOperation()
+	op.AddResponse(http.StatusOK, openapi3.NewResponse().WithDescription("OK").
+		WithContent(openapi3.Content{"application/*": {}}))
+
+	input := newInputDefault()
+	input.RequestValidationInput.Request = &http.Request{Method: http.MethodGet}
+	input.RequestValidationInput.Route = &routers.Route{Operation: op}
+	input.Header = http.Header{headerCT: {"application/pdf"}}
+	require.NoError(t, ValidateResponse(t.Context(), input))
+
+	input.Header.Set(headerCT, "application/")
+	err := ValidateResponse(t.Context(), input)
+	require.ErrorContains(t, err, `response header Content-Type has unexpected value: "application/"`)
 }
 
 func newInputDefault() *ResponseValidationInput {
