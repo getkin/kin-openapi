@@ -16,14 +16,16 @@ import (
 // ToJSONSchema exports an OpenAPI 3.1 Schema Object as a standalone JSON
 // Schema Draft 2020-12 document. Pass the source document's Components.Schemas
 // to resolve component references. OpenAPI annotations and extensions are
-// retained as annotations. The source document is not modified.
+// retained as annotations; discriminator mappings are not rewritten. The source
+// document is not modified.
 //
 //	schemas := doc.Components.Schemas
 //	data, err := schemas["CreateThingRequest"].ToJSONSchema(schemas)
 //
 // Only references to components in that document are bundled. Other
 // references, nested resources with their own $id, $dynamicRef, and dialects
-// other than Draft 2020-12 and the OpenAPI dialect are not supported.
+// other than Draft 2020-12 and the OpenAPI dialect are not supported. Legacy
+// nullable: true and boolean exclusiveMinimum/exclusiveMaximum are rejected.
 func (sr *SchemaRef) ToJSONSchema(components Schemas) (json.RawMessage, error) {
 	root, err := schemaExportValue(sr)
 	if err != nil {
@@ -91,7 +93,11 @@ func schemaExportValue(ref *SchemaRef) (any, error) {
 			return nil, fmt.Errorf("cannot export JSON Schema dialect %q as Draft 2020-12", d)
 		}
 	}
-	raw, err := json.Marshal(ref)
+	value, err := schemaExportObject(ref)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
 	}
@@ -101,6 +107,79 @@ func schemaExportValue(ref *SchemaRef) (any, error) {
 	err = d.Decode(&node)
 	return node, err
 }
+
+// Marshal the same schema fields as SchemaRef.MarshalYAML, but preserve an
+// explicitly empty enum for the export only. Process schema-valued fields
+// before JSON encoding erases the difference between an empty and a nil enum.
+func schemaExportObject(ref *SchemaRef) (any, error) {
+	if ref == nil {
+		return nil, nil
+	}
+	node, err := ref.MarshalYAML()
+	if err != nil {
+		return nil, err
+	}
+	obj, ok := node.(map[string]any)
+	if !ok {
+		return node, nil
+	}
+	schema := ref.Value
+	if ref.Ref != "" {
+		schema = ref.sibling
+	}
+	if schema != nil && schema.Enum != nil && len(schema.Enum) == 0 {
+		if _, written := obj["enum"]; ref.Ref == "" || written {
+			obj["enum"] = schema.Enum
+		}
+	}
+	for _, keywords := range [][]string{schemaExportMapKeywords, schemaExportListKeywords, schemaExportSingleKeywords} {
+		for _, key := range keywords {
+			switch value := obj[key].(type) {
+			case Schemas:
+				children := make(map[string]any, len(value))
+				for _, name := range slices.Sorted(maps.Keys(value)) {
+					child, err := schemaExportObject(value[name])
+					if err != nil {
+						return nil, err
+					}
+					children[name] = child
+				}
+				obj[key] = children
+			case SchemaRefs:
+				children := make([]any, len(value))
+				for i, ref := range value {
+					child, err := schemaExportObject(ref)
+					if err != nil {
+						return nil, err
+					}
+					children[i] = child
+				}
+				obj[key] = children
+			case *SchemaRef:
+				child, err := schemaExportObject(value)
+				if err != nil {
+					return nil, err
+				}
+				obj[key] = child
+			case *BoolSchema:
+				if value != nil && value.Has == nil && value.Schema != nil {
+					child, err := schemaExportObject(value.Schema)
+					if err != nil {
+						return nil, err
+					}
+					obj[key] = child
+				}
+			}
+		}
+	}
+	return obj, nil
+}
+
+var (
+	schemaExportMapKeywords    = []string{"properties", "patternProperties", "dependentSchemas", "$defs"}
+	schemaExportListKeywords   = []string{"allOf", "anyOf", "oneOf", "prefixItems"}
+	schemaExportSingleKeywords = []string{"not", "if", "then", "else", "items", "contains", "additionalProperties", "propertyNames", "unevaluatedProperties", "unevaluatedItems", "contentSchema"}
+)
 
 type schemaExport struct {
 	components  Schemas
@@ -182,7 +261,19 @@ func (b *schemaExport) rewrite(node any, root bool) error {
 		if d != jsonSchema2020URL && !isOASDialect(d) {
 			return fmt.Errorf("cannot export JSON Schema dialect %q as Draft 2020-12", d)
 		}
-		obj["$schema"] = jsonSchema2020URL
+		if root {
+			obj["$schema"] = jsonSchema2020URL
+		} else {
+			delete(obj, "$schema")
+		}
+	}
+	if nullable, _ := obj["nullable"].(bool); nullable {
+		return errors.New("cannot export OpenAPI 3.0 nullable: true as JSON Schema Draft 2020-12")
+	}
+	for _, keyword := range []string{"exclusiveMinimum", "exclusiveMaximum"} {
+		if _, legacy := obj[keyword].(bool); legacy {
+			return fmt.Errorf("cannot export OpenAPI 3.0 boolean %s as JSON Schema Draft 2020-12", keyword)
+		}
 	}
 	if ref, ok := obj["$ref"].(string); ok {
 		ptr, err := b.pointer(ref)
@@ -192,17 +283,17 @@ func (b *schemaExport) rewrite(node any, root bool) error {
 		obj["$ref"] = ptr
 	}
 	var children []any
-	for _, key := range []string{"properties", "patternProperties", "dependentSchemas", "$defs"} {
+	for _, key := range schemaExportMapKeywords {
 		m, _ := obj[key].(map[string]any)
 		for _, name := range slices.Sorted(maps.Keys(m)) {
 			children = append(children, m[name])
 		}
 	}
-	for _, key := range []string{"allOf", "anyOf", "oneOf", "prefixItems"} {
+	for _, key := range schemaExportListKeywords {
 		list, _ := obj[key].([]any)
 		children = append(children, list...)
 	}
-	for _, key := range []string{"not", "if", "then", "else", "items", "contains", "additionalProperties", "propertyNames", "unevaluatedProperties", "unevaluatedItems", "contentSchema"} {
+	for _, key := range schemaExportSingleKeywords {
 		if child, ok := obj[key]; ok {
 			children = append(children, child)
 		}

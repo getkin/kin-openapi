@@ -140,7 +140,6 @@ func TestSchemaRefToJSONSchemaUnresolved(t *testing.T) {
 	nested := &openapi3.SchemaRef{Ref: "#/components/schemas/Thing/properties/missing"}
 	_, err := nested.ToJSONSchema(openapi3.Schemas{"Thing": {Value: openapi3.NewObjectSchema()}})
 	require.ErrorContains(t, err, "does not point to an exported schema")
-
 }
 
 func TestSchemaRefToJSONSchemaSiblings(t *testing.T) {
@@ -239,21 +238,9 @@ func TestSchemaRefToJSONSchemaInlineRoot(t *testing.T) {
 	require.Error(t, compiled.Validate(map[string]any{"next": map[string]any{"part": false}}))
 }
 
-func requireSchemaEnumerationEncoding(t *testing.T, schema *openapi3.Schema, want string) {
+func requireExportedEnumeration(t *testing.T, schema *openapi3.Schema, want string) {
 	t.Helper()
 	ref := &openapi3.SchemaRef{Value: schema}
-	encoded, err := json.Marshal(ref)
-	require.NoError(t, err)
-	require.JSONEq(t, want, string(encoded))
-
-	encodedYAML, err := yaml.Marshal(ref)
-	require.NoError(t, err)
-	var decodedYAML map[string]any
-	require.NoError(t, yaml.Unmarshal(encodedYAML, &decodedYAML))
-	reencoded, err := json.Marshal(decodedYAML)
-	require.NoError(t, err)
-	require.JSONEq(t, want, string(reencoded))
-
 	data, err := ref.ToJSONSchema(nil)
 	require.NoError(t, err)
 	var exported map[string]json.RawMessage
@@ -267,45 +254,23 @@ func requireSchemaEnumerationEncoding(t *testing.T, schema *openapi3.Schema, wan
 func TestSchemaRefToJSONSchemaPreservesEnumerations(t *testing.T) {
 	t.Parallel()
 	for _, decoder := range []struct {
-		name    string
-		decode  func([]byte, any) error
-		overlay bool
+		name   string
+		decode func([]byte, any) error
 	}{
-		{"JSON", json.Unmarshal, false},
-		{"YAML", yaml.Unmarshal, true},
+		{"JSON", json.Unmarshal},
+		{"YAML", yaml.Unmarshal},
 	} {
 		t.Run(decoder.name, func(t *testing.T) {
 			for _, input := range []string{`{}`, `{"enum":[]}`, `{"enum":["sample"]}`} {
 				var schema openapi3.Schema
 				require.NoError(t, decoder.decode([]byte(input), &schema))
-				requireSchemaEnumerationEncoding(t, &schema, input)
-			}
-
-			var schema openapi3.Schema
-			require.NoError(t, decoder.decode([]byte(`{"title":"original","enum":["sample"]}`), &schema))
-			require.NoError(t, decoder.decode([]byte(`{"enum":[]}`), &schema))
-			if decoder.overlay {
-				requireSchemaEnumerationEncoding(t, &schema, `{"title":"original","enum":[]}`)
-			} else {
-				requireSchemaEnumerationEncoding(t, &schema, `{"enum":[]}`)
-			}
-			require.NoError(t, decoder.decode([]byte(`{}`), &schema))
-			if decoder.overlay {
-				requireSchemaEnumerationEncoding(t, &schema, `{"title":"original","enum":[]}`)
-			} else {
-				requireSchemaEnumerationEncoding(t, &schema, `{}`)
-			}
-			schema.Enum = nil
-			if decoder.overlay {
-				requireSchemaEnumerationEncoding(t, &schema, `{"title":"original"}`)
-			} else {
-				requireSchemaEnumerationEncoding(t, &schema, `{}`)
+				requireExportedEnumeration(t, &schema, input)
 			}
 		})
 	}
 
-	requireSchemaEnumerationEncoding(t, &openapi3.Schema{}, `{}`)
-	requireSchemaEnumerationEncoding(t, &openapi3.Schema{Enum: []any{}}, `{"enum":[]}`)
+	requireExportedEnumeration(t, &openapi3.Schema{}, `{}`)
+	requireExportedEnumeration(t, &openapi3.Schema{Enum: []any{}}, `{"enum":[]}`)
 }
 
 func TestSchemaRefToJSONSchemaPreservesComponentEnumeration(t *testing.T) {
@@ -321,6 +286,10 @@ components:
       properties:
         choices: {$ref: '#/components/schemas/Choices'}
         description: {$ref: '#/components/schemas/Description'}
+        inline: {enum: []}
+        sibling: {$ref: '#/components/schemas/Description', enum: []}
+        list: {type: array, items: {enum: []}}
+        map: {type: object, additionalProperties: {enum: []}}
     Choices: {enum: []}
     Description: {type: string}
 `
@@ -330,9 +299,128 @@ components:
 	data, err := doc.Components.Schemas["Box"].ToJSONSchema(doc.Components.Schemas)
 	require.NoError(t, err)
 	var exported struct {
-		Defs map[string]json.RawMessage `json:"$defs"`
+		Defs       map[string]json.RawMessage `json:"$defs"`
+		Properties map[string]json.RawMessage `json:"properties"`
 	}
 	require.NoError(t, json.Unmarshal(data, &exported))
 	require.JSONEq(t, `{"enum":[]}`, string(exported.Defs["Choices"]))
 	require.JSONEq(t, `{"type":"string"}`, string(exported.Defs["Description"]))
+	require.JSONEq(t, `{"enum":[]}`, string(exported.Properties["inline"]))
+	require.JSONEq(t, `{"$ref":"#/$defs/Description","enum":[]}`, string(exported.Properties["sibling"]))
+	require.JSONEq(t, `{"type":"array","items":{"enum":[]}}`, string(exported.Properties["list"]))
+	require.JSONEq(t, `{"type":"object","additionalProperties":{"enum":[]}}`, string(exported.Properties["map"]))
+	compiled := compileExport(t, data)
+	require.NoError(t, compiled.Validate(map[string]any{"description": "sample", "list": []any{}, "map": map[string]any{}}))
+	for _, bad := range []map[string]any{
+		{"choices": "sample"}, {"inline": "sample"}, {"sibling": "sample"},
+		{"list": []any{"sample"}}, {"map": map[string]any{"key": "sample"}},
+	} {
+		require.Error(t, compiled.Validate(bad))
+	}
+}
+
+func TestSchemaRefToJSONSchemaRejectsLegacyKeywords(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		schema  string
+		keyword string
+	}{
+		{"nullable", "{type: string, nullable: true}", "nullable"},
+		{"exclusive minimum", "{type: number, minimum: 1, exclusiveMinimum: true}", "exclusiveMinimum"},
+		{"exclusive maximum false", "{type: number, maximum: 1, exclusiveMaximum: false}", "exclusiveMaximum"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := "openapi: 3.0.3\ninfo: {title: Check, version: '1'}\npaths: {}\ncomponents:\n  schemas:\n    Old: " + tc.schema + "\n    Root: {type: object, properties: {value: {$ref: '#/components/schemas/Old'}}}\n"
+			loader := openapi3.NewLoader()
+			doc, err := loader.LoadFromData([]byte(spec))
+			require.NoError(t, err)
+			for _, name := range []string{"Old", "Root"} {
+				t.Run(name, func(t *testing.T) {
+					data, err := doc.Components.Schemas[name].ToJSONSchema(doc.Components.Schemas)
+					require.ErrorContains(t, err, tc.keyword)
+					require.Empty(t, data)
+				})
+			}
+		})
+	}
+	ref := &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"number", "null"}}}
+	ref.Value.WithExclusiveMinValue(1)
+	data, err := ref.ToJSONSchema(nil)
+	require.NoError(t, err)
+	compiled := compileExport(t, data)
+	require.NoError(t, compiled.Validate(nil))
+	require.NoError(t, compiled.Validate(2))
+	require.Error(t, compiled.Validate(1))
+}
+
+func TestSchemaRefToJSONSchemaOnlyRootDeclaresDialect(t *testing.T) {
+	t.Parallel()
+	const spec = `openapi: 3.1.0
+info: {title: Check, version: '1'}
+paths: {}
+components:
+  schemas:
+    Root:
+      $schema: https://spec.openapis.org/oas/3.1/dialect/base
+      type: object
+      examples: [{$schema: literal annotation}]
+      properties:
+        value: {$ref: '#/components/schemas/Value'}
+        inline:
+          $schema: https://json-schema.org/draft/2020-12/schema
+          type: string
+    Value:
+      $schema: https://spec.openapis.org/oas/3.1/dialect/base
+      type: string
+`
+	loader := openapi3.NewLoader()
+	doc, err := loader.LoadFromData([]byte(spec))
+	require.NoError(t, err)
+	data, err := doc.Components.Schemas["Root"].ToJSONSchema(doc.Components.Schemas)
+	require.NoError(t, err)
+	var m map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(data, &m))
+	require.JSONEq(t, `"https://json-schema.org/draft/2020-12/schema"`, string(m["$schema"]))
+	require.JSONEq(t, `{"Value":{"type":"string"}}`, string(m["$defs"]))
+	var props map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(m["properties"], &props))
+	require.JSONEq(t, `{"type":"string"}`, string(props["inline"]))
+	require.JSONEq(t, `[{"$schema":"literal annotation"}]`, string(m["examples"]))
+	compiled := compileExport(t, data)
+	require.NoError(t, compiled.Validate(map[string]any{"value": "ok", "inline": "ok"}))
+	require.Error(t, compiled.Validate(map[string]any{"value": 42}))
+	require.Equal(t, "https://spec.openapis.org/oas/3.1/dialect/base", doc.Components.Schemas["Value"].Value.SchemaDialect)
+}
+
+func TestSchemaRefToJSONSchemaEnumDoesNotChangeOrdinaryEncoding(t *testing.T) {
+	t.Parallel()
+	schema := &openapi3.Schema{Type: &openapi3.Types{"string"}, Enum: []any{}}
+	ordinaryJSON, err := json.Marshal(schema)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"type":"string"}`, string(ordinaryJSON))
+	ordinaryYAML, err := yaml.Marshal(schema)
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, yaml.Unmarshal(ordinaryYAML, &decoded))
+	require.NotContains(t, decoded, "enum")
+	require.NoError(t, schema.VisitJSON("sample"))
+	require.NoError(t, schema.VisitJSON("sample", openapi3.EnableJSONSchema2020()))
+	ref := &openapi3.SchemaRef{Value: schema}
+	data, err := ref.ToJSONSchema(nil)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":[]}`, string(data))
+	require.Error(t, compileExport(t, data).Validate("sample"))
+}
+
+func TestSchemaRefToJSONSchemaRejectsUnsupportedNestedDialect(t *testing.T) {
+	t.Parallel()
+	ref := &openapi3.SchemaRef{Value: &openapi3.Schema{
+		Properties: openapi3.Schemas{
+			"nested": {Value: &openapi3.Schema{SchemaDialect: "http://json-schema.org/draft-07/schema#"}},
+		},
+	}}
+	data, err := ref.ToJSONSchema(nil)
+	require.ErrorContains(t, err, "cannot export JSON Schema dialect")
+	require.Empty(t, data)
 }

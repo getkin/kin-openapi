@@ -2990,7 +2990,7 @@ type Schema struct {
 	Title        string        `json:"title,omitempty,case:strict" yaml:"title,omitempty"`
 	Format       string        `json:"format,omitempty,case:strict" yaml:"format,omitempty"`
 	Description  string        `json:"description,omitempty,case:strict" yaml:"description,omitempty"`
-	Enum         []any         `json:"enum,omitempty,case:strict" yaml:"enum,omitempty"` // nil omits enum; a non-nil empty slice encodes as []
+	Enum         []any         `json:"enum,omitempty,case:strict" yaml:"enum,omitempty"`
 	Default      any           `json:"default,omitempty,case:strict" yaml:"default,omitempty"`
 	Example      any           `json:"example,omitempty,case:strict" yaml:"example,omitempty"`
 	ExternalDocs *ExternalDocs `json:"externalDocs,omitempty,case:strict" yaml:"externalDocs,omitempty"`
@@ -3427,15 +3427,17 @@ func (x *SchemaRef) RefString() string
 func (sr *SchemaRef) ToJSONSchema(components Schemas) (json.RawMessage, error)
     ToJSONSchema exports an OpenAPI 3.1 Schema Object as a standalone JSON
     Schema Draft 2020-12 document. Pass the source document's Components.Schemas
-    to resolve component references. OpenAPI annotations and extensions are
-    retained as annotations. The source document is not modified.
+    to resolve component references. OpenAPI annotations and extensions
+    are retained as annotations; discriminator mappings are not rewritten.
+    The source document is not modified.
 
         schemas := doc.Components.Schemas
         data, err := schemas["CreateThingRequest"].ToJSONSchema(schemas)
 
     Only references to components in that document are bundled. Other
     references, nested resources with their own $id, $dynamicRef, and dialects
-    other than Draft 2020-12 and the OpenAPI dialect are not supported.
+    other than Draft 2020-12 and the OpenAPI dialect are not supported. Legacy
+    nullable: true and boolean exclusiveMinimum/exclusiveMaximum are rejected.
 
 func (x *SchemaRef) UnmarshalJSON(data []byte) error
     UnmarshalJSON sets SchemaRef to a copy of data.
