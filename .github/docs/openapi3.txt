@@ -3434,10 +3434,18 @@ func (sr *SchemaRef) ToJSONSchema(components Schemas) (json.RawMessage, error)
         schemas := doc.Components.Schemas
         data, err := schemas["CreateThingRequest"].ToJSONSchema(schemas)
 
-    Only references to components in that document are bundled. Other
-    references, nested resources with their own $id, $dynamicRef, and dialects
-    other than Draft 2020-12 and the OpenAPI dialect are not supported. Legacy
-    nullable: true and boolean exclusiveMinimum/exclusiveMaximum are rejected.
+    Only references to schema nodes in components of that document are bundled.
+    Non-component references, $dynamicRef, nested $id resources and unsupported
+    dialects (including inherited dialects) are rejected. Relative $id values
+    are valid JSON Schema, but this standalone export cannot preserve the source
+    document base, so a root $id must be an absolute URI without a fragment.
+    Duplicate copied anchors are omitted after the first retained anchor,
+    since all exported references use JSON pointers. Legacy nullable: true and
+    boolean exclusiveMinimum/exclusiveMaximum are rejected.
+
+    This is a JSON Schema export, not an MCP inputSchema adapter. If a consumer
+    requires an explicit root type, export the component declaring that type;
+    a pure $ref stays a $ref.
 
 func (x *SchemaRef) UnmarshalJSON(data []byte) error
     UnmarshalJSON sets SchemaRef to a copy of data.

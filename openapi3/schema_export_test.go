@@ -424,3 +424,208 @@ func TestSchemaRefToJSONSchemaRejectsUnsupportedNestedDialect(t *testing.T) {
 	require.ErrorContains(t, err, "cannot export JSON Schema dialect")
 	require.Empty(t, data)
 }
+
+func TestSchemaRefToJSONSchemaReferenceLocations(t *testing.T) {
+	t.Parallel()
+	allow := false
+	parent := &openapi3.SchemaRef{Value: &openapi3.Schema{
+		Properties: openapi3.Schemas{
+			"part": {Value: openapi3.NewStringSchema()},
+		},
+		ReadOnly:             true,
+		AdditionalProperties: openapi3.AdditionalProperties{Has: &allow},
+	}}
+	components := openapi3.Schemas{"Parent": parent}
+	for _, path := range []string{"properties", "readOnly"} {
+		t.Run(path, func(t *testing.T) {
+			ref := &openapi3.SchemaRef{Ref: "#/components/schemas/Parent/" + path}
+			data, err := ref.ToJSONSchema(components)
+			require.ErrorContains(t, err, "does not point to an exported schema")
+			require.Empty(t, data)
+		})
+	}
+	ref := &openapi3.SchemaRef{Ref: "#/components/schemas/Parent/additionalProperties"}
+	data, err := ref.ToJSONSchema(components)
+	require.NoError(t, err)
+	require.Error(t, compileExport(t, data).Validate("anything"))
+}
+
+func TestSchemaRefToJSONSchemaCopiedAnchors(t *testing.T) {
+	t.Parallel()
+	components := openapi3.Schemas{
+		"A": {Value: &openapi3.Schema{Type: &openapi3.Types{"string"}, Anchor: "shared"}},
+		"B": {Value: &openapi3.Schema{Type: &openapi3.Types{"integer"}, DynamicAnchor: "shared"}},
+	}
+	root := &openapi3.SchemaRef{Value: &openapi3.Schema{
+		Type: &openapi3.Types{"object"},
+		Properties: openapi3.Schemas{
+			"a": {Ref: "#/components/schemas/A"},
+			"b": {Ref: "#/components/schemas/B"},
+		},
+	}}
+	data, err := root.ToJSONSchema(components)
+	require.NoError(t, err)
+	compiled := compileExport(t, data)
+	require.NoError(t, compiled.Validate(map[string]any{"a": "yes", "b": 2}))
+	require.Error(t, compiled.Validate(map[string]any{"a": "yes", "b": false}))
+	var exported struct {
+		Defs map[string]map[string]any `json:"$defs"`
+	}
+	require.NoError(t, json.Unmarshal(data, &exported))
+	require.Equal(t, "shared", exported.Defs["A"]["$anchor"])
+	require.NotContains(t, exported.Defs["B"], "$dynamicAnchor")
+	require.Equal(t, "shared", components["B"].Value.DynamicAnchor)
+	for range 3 {
+		again, err := root.ToJSONSchema(components)
+		require.NoError(t, err)
+		require.Equal(t, data, again)
+	}
+}
+
+func TestSchemaRefToJSONSchemaEmptySchemas(t *testing.T) {
+	t.Parallel()
+	for _, empty := range []*openapi3.SchemaRef{nil, {}} {
+		for _, root := range []*openapi3.SchemaRef{
+			empty,
+			{Value: &openapi3.Schema{Properties: openapi3.Schemas{"part": empty}}},
+			{Value: &openapi3.Schema{AllOf: openapi3.SchemaRefs{empty}}},
+		} {
+			data, err := root.ToJSONSchema(nil)
+			require.ErrorContains(t, err, "an OpenAPI schema is required")
+			require.Empty(t, data)
+		}
+	}
+	for _, root := range []*openapi3.SchemaRef{
+		{Value: &openapi3.Schema{Items: &openapi3.SchemaRef{}}},
+		{Value: &openapi3.Schema{AdditionalProperties: openapi3.AdditionalProperties{Schema: &openapi3.SchemaRef{}}}},
+	} {
+		data, err := root.ToJSONSchema(nil)
+		require.ErrorContains(t, err, "an OpenAPI schema is required")
+		require.Empty(t, data)
+	}
+}
+
+func TestSchemaRefToJSONSchemaMalformedSiblings(t *testing.T) {
+	t.Parallel()
+	components := openapi3.Schemas{"Base": {Value: openapi3.NewStringSchema()}}
+	for _, source := range []string{
+		`{"$ref":"#/components/schemas/Base","minLength":"bad"}`,
+		`{"$ref":"#/components/schemas/Base","$schema":123}`,
+		`{"$ref":"#/components/schemas/Base","$defs":"bad"}`,
+	} {
+		var ref openapi3.SchemaRef
+		require.NoError(t, json.Unmarshal([]byte(source), &ref))
+		for _, root := range []*openapi3.SchemaRef{
+			&ref,
+			{Value: &openapi3.Schema{Properties: openapi3.Schemas{"part": &ref}}},
+		} {
+			data, err := root.ToJSONSchema(components)
+			require.Error(t, err)
+			require.Empty(t, data)
+		}
+	}
+}
+
+func TestSchemaRefToJSONSchemaResourceIdentifiers(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"relative.json", "https://example.test/root.json#part"} {
+		root := &openapi3.SchemaRef{Value: &openapi3.Schema{SchemaID: id}}
+		data, err := root.ToJSONSchema(nil)
+		require.ErrorContains(t, err, "root schema $id must be an absolute URI without a fragment")
+		require.Empty(t, data)
+	}
+	root := &openapi3.SchemaRef{Value: &openapi3.Schema{
+		SchemaID: "https://example.test/root.json",
+		Type:     &openapi3.Types{"string"},
+	}}
+	data, err := root.ToJSONSchema(nil)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://example.test/root.json","type":"string"}`, string(data))
+	nested := &openapi3.SchemaRef{Value: &openapi3.Schema{
+		Properties: openapi3.Schemas{"part": root},
+	}}
+	data, err = nested.ToJSONSchema(nil)
+	require.ErrorContains(t, err, "cannot relocate a nested schema resource")
+	require.Empty(t, data)
+	dynamic := &openapi3.SchemaRef{Value: &openapi3.Schema{DynamicRef: "#node"}}
+	data, err = dynamic.ToJSONSchema(nil)
+	require.ErrorContains(t, err, "cannot relocate a schema with $dynamicRef")
+	require.Empty(t, data)
+	for _, local := range []string{"#", "#/$defs/Local"} {
+		ref := &openapi3.SchemaRef{Ref: local}
+		data, err := ref.ToJSONSchema(nil)
+		require.ErrorContains(t, err, "cannot bundle non-component schema reference")
+		require.Empty(t, data)
+	}
+}
+
+func TestSchemaRefToJSONSchemaInheritedDialect(t *testing.T) {
+	t.Parallel()
+	const spec = `
+openapi: 3.1.0
+info: {title: Check, version: '1'}
+paths: {}
+jsonSchemaDialect: http://json-schema.org/draft-07/schema#
+components:
+  schemas:
+    Old: {type: string}
+`
+	loader := openapi3.NewLoader()
+	doc, err := loader.LoadFromData([]byte(spec))
+	require.NoError(t, err)
+	old := doc.Components.Schemas["Old"]
+	require.Empty(t, old.Value.SchemaDialect)
+	require.Equal(t, "http://json-schema.org/draft-07/schema#", old.Value.Dialect())
+	root := &openapi3.SchemaRef{Value: &openapi3.Schema{
+		Properties: openapi3.Schemas{"part": old},
+	}}
+	data, err := root.ToJSONSchema(nil)
+	require.ErrorContains(t, err, "cannot export JSON Schema dialect")
+	require.Empty(t, data)
+}
+
+func TestSchemaRefToJSONSchemaAbsoluteRootWithComponent(t *testing.T) {
+	t.Parallel()
+	root := &openapi3.SchemaRef{Value: &openapi3.Schema{
+		SchemaID: "https://example.test/root.json",
+		Type:     &openapi3.Types{"object"},
+		Properties: openapi3.Schemas{
+			"part": {Ref: "#/components/schemas/Part"},
+		},
+	}}
+	components := openapi3.Schemas{"Part": {Value: openapi3.NewStringSchema()}}
+	data, err := root.ToJSONSchema(components)
+	require.NoError(t, err)
+	compiled := compileExport(t, data)
+	require.NoError(t, compiled.Validate(map[string]any{"part": "yes"}))
+	require.Error(t, compiled.Validate(map[string]any{"part": 2}))
+}
+
+func TestSchemaRefToJSONSchemaDuplicateRootAnchors(t *testing.T) {
+	t.Parallel()
+	root := &openapi3.SchemaRef{Value: &openapi3.Schema{
+		Properties: openapi3.Schemas{
+			"a": {Value: &openapi3.Schema{Anchor: "shared"}},
+			"b": {Value: &openapi3.Schema{Anchor: "shared"}},
+		},
+	}}
+	data, err := root.ToJSONSchema(nil)
+	require.ErrorContains(t, err, "duplicate schema anchor")
+	require.Empty(t, data)
+}
+
+func TestSchemaRefToJSONSchemaMalformedSchemaContainers(t *testing.T) {
+	t.Parallel()
+	components := openapi3.Schemas{"Base": {Value: openapi3.NewStringSchema()}}
+	for _, source := range []string{
+		`{"$ref":"#/components/schemas/Base","properties":null}`,
+		`{"$ref":"#/components/schemas/Base","allOf":null}`,
+		`{"$ref":"#/components/schemas/Base","items":null}`,
+	} {
+		var ref openapi3.SchemaRef
+		require.NoError(t, json.Unmarshal([]byte(source), &ref))
+		data, err := ref.ToJSONSchema(components)
+		require.Error(t, err)
+		require.Empty(t, data)
+	}
+}

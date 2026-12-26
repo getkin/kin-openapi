@@ -8,9 +8,8 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
-
-	"github.com/go-openapi/jsonpointer"
 )
 
 // ToJSONSchema exports an OpenAPI 3.1 Schema Object as a standalone JSON
@@ -22,10 +21,18 @@ import (
 //	schemas := doc.Components.Schemas
 //	data, err := schemas["CreateThingRequest"].ToJSONSchema(schemas)
 //
-// Only references to components in that document are bundled. Other
-// references, nested resources with their own $id, $dynamicRef, and dialects
-// other than Draft 2020-12 and the OpenAPI dialect are not supported. Legacy
-// nullable: true and boolean exclusiveMinimum/exclusiveMaximum are rejected.
+// Only references to schema nodes in components of that document are bundled.
+// Non-component references, $dynamicRef, nested $id resources and unsupported
+// dialects (including inherited dialects) are rejected. Relative $id values
+// are valid JSON Schema, but this standalone export cannot preserve the source
+// document base, so a root $id must be an absolute URI without a fragment.
+// Duplicate copied anchors are omitted after the first retained anchor, since
+// all exported references use JSON pointers.
+// Legacy nullable: true and boolean exclusiveMinimum/exclusiveMaximum are rejected.
+//
+// This is a JSON Schema export, not an MCP inputSchema adapter. If a consumer
+// requires an explicit root type, export the component declaring that type;
+// a pure $ref stays a $ref.
 func (sr *SchemaRef) ToJSONSchema(components Schemas) (json.RawMessage, error) {
 	root, err := schemaExportValue(sr)
 	if err != nil {
@@ -33,19 +40,34 @@ func (sr *SchemaRef) ToJSONSchema(components Schemas) (json.RawMessage, error) {
 	}
 	object, ok := root.(map[string]any)
 	if !ok {
+		if _, boolean := root.(bool); !boolean {
+			return nil, errors.New("expected an object or boolean schema")
+		}
 		return json.Marshal(root) // boolean schemas have no keywords
 	}
-	defs, _ := object["$defs"].(map[string]any)
-	if defs == nil {
-		defs = make(map[string]any)
+	// Keep the allocation table distinct from the input definitions. Reserved
+	// slots for discovered components are not schema nodes to traverse.
+	defs := make(map[string]any)
+	if value, exists := object["$defs"]; exists {
+		existing, ok := value.(map[string]any)
+		if !ok {
+			return nil, errors.New("$defs must be an object of schemas")
+		}
+		maps.Copy(defs, existing)
 	}
-	b := schemaExport{components: components, names: make(map[string]string), defs: defs, rootAnchors: make(map[string]bool)}
+	b := schemaExport{
+		components: components,
+		names:      make(map[string]string),
+		defs:       defs,
+		anchors:    make(map[string]bool),
+		exported:   make(map[string]bool),
+	}
 	for name, component := range components {
 		if component == sr {
 			b.names[name] = ""
 		}
 	}
-	if err := b.rewrite(object, true); err != nil {
+	if err := b.rewrite(object, "", true); err != nil {
 		return nil, err
 	}
 	b.copying = true
@@ -58,7 +80,7 @@ func (sr *SchemaRef) ToJSONSchema(components Schemas) (json.RawMessage, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err = b.rewrite(node, false); err != nil {
+		if err = b.rewrite(node, "/$defs/"+escapeRefString(b.names[name]), false); err != nil {
 			return nil, err
 		}
 		defs[b.names[name]] = node
@@ -68,31 +90,14 @@ func (sr *SchemaRef) ToJSONSchema(components Schemas) (json.RawMessage, error) {
 		object["$defs"] = defs
 	}
 	for _, path := range b.nested {
-		if p, err := jsonpointer.New(path); err == nil {
-			if value, _, err := p.Get(object); err == nil {
-				switch value.(type) {
-				case bool, map[string]any:
-					continue
-				}
-			}
+		if !b.exported[path] {
+			return nil, fmt.Errorf("reference does not point to an exported schema: #%s", path)
 		}
-		return nil, fmt.Errorf("reference does not point to an exported schema: #%s", path)
 	}
 	return json.Marshal(object)
 }
 
 func schemaExportValue(ref *SchemaRef) (any, error) {
-	if ref == nil || (ref.Value == nil && ref.Ref == "") {
-		return nil, errors.New("an OpenAPI schema is required")
-	}
-	for _, s := range []*Schema{ref.Value, ref.sibling} {
-		if s == nil {
-			continue
-		}
-		if d := s.Dialect(); d != "" && d != jsonSchema2020URL && !isOASDialect(d) {
-			return nil, fmt.Errorf("cannot export JSON Schema dialect %q as Draft 2020-12", d)
-		}
-	}
 	value, err := schemaExportObject(ref)
 	if err != nil {
 		return nil, err
@@ -112,8 +117,19 @@ func schemaExportValue(ref *SchemaRef) (any, error) {
 // explicitly empty enum for the export only. Process schema-valued fields
 // before JSON encoding erases the difference between an empty and a nil enum.
 func schemaExportObject(ref *SchemaRef) (any, error) {
-	if ref == nil {
-		return nil, nil
+	if ref == nil || (ref.Value == nil && ref.Ref == "") {
+		return nil, errors.New("an OpenAPI schema is required")
+	}
+	if ref.siblingErr != nil {
+		return nil, fmt.Errorf("cannot export invalid schema reference siblings: %w", ref.siblingErr)
+	}
+	for _, s := range []*Schema{ref.Value, ref.sibling} {
+		if s == nil {
+			continue
+		}
+		if d := s.Dialect(); d != "" && d != jsonSchema2020URL && !isOASDialect(d) {
+			return nil, fmt.Errorf("cannot export JSON Schema dialect %q as Draft 2020-12", d)
+		}
 	}
 	node, err := ref.MarshalYAML()
 	if err != nil {
@@ -182,13 +198,14 @@ var (
 )
 
 type schemaExport struct {
-	components  Schemas
-	names       map[string]string // empty for the root; otherwise the allocated $defs key
-	defs        map[string]any
-	targets     []string
-	nested      []string
-	rootAnchors map[string]bool
-	copying     bool
+	components Schemas
+	names      map[string]string // empty for the root; otherwise the allocated $defs key
+	defs       map[string]any
+	targets    []string
+	nested     []string
+	anchors    map[string]bool
+	exported   map[string]bool // only actual schema-node pointers
+	copying    bool
 }
 
 func (b *schemaExport) pointer(ref string) (string, error) {
@@ -234,30 +251,53 @@ func (b *schemaExport) pointer(ref string) (string, error) {
 
 // Visit only schema-valued keywords. A literal object in an example, const,
 // or enumeration may contain a property named "$ref".
-func (b *schemaExport) rewrite(node any, root bool) error {
-	obj, ok := node.(map[string]any)
-	if !ok {
+func (b *schemaExport) rewrite(node any, path string, root bool) error {
+	if _, ok := node.(bool); ok {
+		b.exported[path] = true
 		return nil
 	}
-	if _, ok := obj["$id"]; ok && !root {
-		return errors.New("cannot relocate a nested schema resource with $id")
+	obj, ok := node.(map[string]any)
+	if !ok {
+		return fmt.Errorf("expected an object or boolean schema at #%s", path)
+	}
+	b.exported[path] = true
+	if value, exists := obj["$id"]; exists {
+		if !root {
+			return errors.New("cannot relocate a nested schema resource with $id")
+		}
+		id, ok := value.(string)
+		u, err := url.Parse(id)
+		if !ok || err != nil || !u.IsAbs() || strings.Contains(id, "#") {
+			return errors.New("root schema $id must be an absolute URI without a fragment")
+		}
 	}
 	if _, ok := obj["$dynamicRef"]; ok {
 		return errors.New("cannot relocate a schema with $dynamicRef")
 	}
-	// An inline root can reference its enclosing component. Its subtree
-	// then occurs in both places, but an anchor belongs to the resource
-	// only once. All exported references use pointers rather than anchors.
+	// An inline root can reference its enclosing component, and multiple
+	// copied components can contain the same anchor. Keep the first name
+	// in deterministic traversal order. Exported references use pointers.
 	for _, keyword := range []string{"$anchor", "$dynamicAnchor"} {
-		if name, ok := obj[keyword].(string); ok {
-			if !b.copying {
-				b.rootAnchors[name] = true
-			} else if b.rootAnchors[name] {
+		if value, exists := obj[keyword]; exists {
+			name, ok := value.(string)
+			if !ok {
+				return fmt.Errorf("%s must be a string", keyword)
+			}
+			if b.anchors[name] {
+				if !b.copying {
+					return fmt.Errorf("duplicate schema anchor %q", name)
+				}
 				delete(obj, keyword)
+			} else {
+				b.anchors[name] = true
 			}
 		}
 	}
-	if d, ok := obj["$schema"].(string); ok {
+	if value, exists := obj["$schema"]; exists {
+		d, ok := value.(string)
+		if !ok {
+			return errors.New("$schema must be a string")
+		}
 		if d != jsonSchema2020URL && !isOASDialect(d) {
 			return fmt.Errorf("cannot export JSON Schema dialect %q as Draft 2020-12", d)
 		}
@@ -282,24 +322,42 @@ func (b *schemaExport) rewrite(node any, root bool) error {
 		}
 		obj["$ref"] = ptr
 	}
-	var children []any
+	// Snapshot child locations before discovering more components. The
+	// traversal records only schema-valued locations, never annotations.
+	type childSchema struct {
+		node any
+		path string
+	}
+	var children []childSchema
 	for _, key := range schemaExportMapKeywords {
-		m, _ := obj[key].(map[string]any)
-		for _, name := range slices.Sorted(maps.Keys(m)) {
-			children = append(children, m[name])
+		if value, exists := obj[key]; exists {
+			m, ok := value.(map[string]any)
+			if !ok {
+				return fmt.Errorf("%s must be an object of schemas", key)
+			}
+			for _, name := range slices.Sorted(maps.Keys(m)) {
+				children = append(children, childSchema{m[name], path + "/" + key + "/" + escapeRefString(name)})
+			}
 		}
 	}
 	for _, key := range schemaExportListKeywords {
-		list, _ := obj[key].([]any)
-		children = append(children, list...)
+		if value, exists := obj[key]; exists {
+			list, ok := value.([]any)
+			if !ok {
+				return fmt.Errorf("%s must be an array of schemas", key)
+			}
+			for i, child := range list {
+				children = append(children, childSchema{child, path + "/" + key + "/" + strconv.Itoa(i)})
+			}
+		}
 	}
 	for _, key := range schemaExportSingleKeywords {
 		if child, ok := obj[key]; ok {
-			children = append(children, child)
+			children = append(children, childSchema{child, path + "/" + key})
 		}
 	}
 	for _, child := range children {
-		if err := b.rewrite(child, false); err != nil {
+		if err := b.rewrite(child.node, child.path, false); err != nil {
 			return err
 		}
 	}
