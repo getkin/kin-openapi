@@ -5,11 +5,17 @@ import (
 	"regexp"
 )
 
-var patRewriteCodepoints = regexp.MustCompile(`(?P<replaced_with_slash_x>\\u)(?P<code>[0-9A-F]{4})`)
+// The first alternative consumes escaped backslashes, so that \\u0041 stays a backslash then "u0041".
+var patRewriteCodepoints = regexp.MustCompile(`\\\\|\\u[0-9A-Fa-f]{4}`)
 
 // See https://pkg.go.dev/regexp/syntax
 func intoGoRegexp(re string) string {
-	return patRewriteCodepoints.ReplaceAllString(re, `\x{${code}}`)
+	return patRewriteCodepoints.ReplaceAllStringFunc(re, func(m string) string {
+		if m == `\\` {
+			return m
+		}
+		return `\x{` + m[len(`\u`):] + `}`
+	})
 }
 
 // NOTE: racey WRT [writes to schema.Pattern] vs [reads schema.Pattern then writes to compiledPatterns]

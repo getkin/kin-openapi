@@ -18,6 +18,17 @@ func TestPattern(t *testing.T) {
 
 	require.Equal(t, `^[a-zA-Z\x{0080}-\x{024F}]+$`, intoGoRegexp(`^[a-zA-Z\u0080-\u024F]+$`))
 	require.Equal(t, `^[6789a-zA-Z\x{0080}-\x{024F}]+$`, intoGoRegexp(`^[6789a-zA-Z\u0080-\u024F]+$`))
+	require.Equal(t, `^[\x{4e00}-\x{9fa5}\x{00E9}]+$`, intoGoRegexp(`^[\u4e00-\u9fa5\u00E9]+$`))
+	require.Equal(t, `^\\u00ab\\\x{00ab}$`, intoGoRegexp(`^\\u00ab\\\u00ab$`))
+
+	schema := NewStringSchema().WithPattern(`^[\u4e00-\u9fa5]+$`)
+	require.NoError(t, schema.Validate(t.Context()))
+	require.NoError(t, schema.VisitJSON("中文"))
+	require.Error(t, schema.VisitJSON("abc"))
+
+	schema = NewStringSchema().WithPattern(`^\\u00AB$`)
+	require.NoError(t, schema.VisitJSON(`\u00AB`))
+	require.Error(t, schema.VisitJSON("\\«"))
 }
 
 func TestSchemaPatternCache(t *testing.T) {
