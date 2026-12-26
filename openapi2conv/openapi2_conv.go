@@ -799,6 +799,8 @@ func ToV3SecurityScheme(securityScheme *openapi2.SecurityScheme) (*openapi3.Secu
 		scopesMap := make(map[string]string)
 		maps.Copy(scopesMap, securityScheme.Scopes)
 		flow := &openapi3.OAuthFlow{
+			// OpenAPI 3 scopes are a plain map of strings: the flow is the closest object with extensions.
+			Extensions:       stripNonExtensions(maps.Clone(securityScheme.ScopesExtensions)),
 			AuthorizationURL: securityScheme.AuthorizationURL,
 			TokenURL:         securityScheme.TokenURL,
 			Scopes:           scopesMap,
@@ -1752,6 +1754,7 @@ func FromV3SecurityScheme(ref *openapi3.SecuritySchemeRef) (*openapi2.SecuritySc
 
 			result.Scopes = make(map[string]string, len(flow.Scopes))
 			maps.Copy(result.Scopes, flow.Scopes)
+			result.ScopesExtensions = stripNonExtensions(maps.Clone(flow.Extensions))
 		}
 	default:
 		return nil, fmt.Errorf("unsupported security scheme type %q", securityScheme.Type)

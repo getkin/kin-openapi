@@ -56,7 +56,7 @@ func (doc T) MarshalJSON() ([]byte, error) {
 		m["basePath"] = x
 	}
 	if len(doc.PathsExtensions) != 0 {
-		m["paths"] = mapWithExtensions[PathItem]{m: doc.Paths, Extensions: doc.PathsExtensions}
+		m["paths"] = mapWithExtensions[*PathItem]{m: doc.Paths, Extensions: doc.PathsExtensions}
 	} else if len(doc.Paths) != 0 {
 		m["paths"] = doc.Paths
 	}

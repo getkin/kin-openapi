@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-// Both the Paths and Responses objects mix typed entries with arbitrary x- values.
+// The Paths, Responses and Scopes objects mix typed entries with arbitrary x- values.
 type mapWithExtensions[V any] struct {
 	Extensions map[string]any `json:"-" yaml:"-"`
 
-	m map[string]*V
+	m map[string]V
 }
 
 func (obj mapWithExtensions[V]) MarshalJSON() ([]byte, error) {
@@ -28,7 +28,7 @@ func (obj *mapWithExtensions[V]) unmarshalJSON(data []byte, member string) error
 	if err := unmarshalJSON(data, &m); err != nil {
 		return unmarshalError(err)
 	}
-	x := mapWithExtensions[V]{m: make(map[string]*V, len(m))}
+	x := mapWithExtensions[V]{m: make(map[string]V, len(m))}
 	for k, v := range m {
 		if strings.HasPrefix(k, "x-") {
 			if x.Extensions == nil {
@@ -41,7 +41,7 @@ func (obj *mapWithExtensions[V]) unmarshalJSON(data []byte, member string) error
 			x.Extensions[k] = ext
 			continue
 		}
-		var value *V
+		var value V
 		if err := unmarshalJSON(v, &value); err != nil {
 			// Decoding the member on its own loses its key from the error: add it back.
 			return fmt.Errorf("%s %q: %w", member, k, err)
@@ -53,8 +53,15 @@ func (obj *mapWithExtensions[V]) unmarshalJSON(data []byte, member string) error
 }
 
 // pathsObject is the wire representation of the two maps on T.
-type pathsObject struct{ mapWithExtensions[PathItem] }
+type pathsObject struct{ mapWithExtensions[*PathItem] }
 
 func (paths *pathsObject) UnmarshalJSON(data []byte) error {
 	return paths.unmarshalJSON(data, "path")
+}
+
+// scopesObject is the wire representation of the two maps on SecurityScheme.
+type scopesObject struct{ mapWithExtensions[string] }
+
+func (scopes *scopesObject) UnmarshalJSON(data []byte) error {
+	return scopes.unmarshalJSON(data, "scope")
 }
