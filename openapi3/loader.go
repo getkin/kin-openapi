@@ -213,7 +213,7 @@ func (loader *Loader) LoadFromStdin() (*T, error) {
 	return loader.LoadFromIoReader(os.Stdin)
 }
 
-// LoadFromStdin loads a spec from io.Reader
+// LoadFromIoReader loads a spec from an io.Reader
 func (loader *Loader) LoadFromIoReader(reader io.Reader) (*T, error) {
 	if reader == nil {
 		return nil, fmt.Errorf("invalid reader: %v", reader)
