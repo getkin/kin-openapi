@@ -3424,6 +3424,36 @@ func (x *SchemaRef) RefPath() *url.URL
 func (x *SchemaRef) RefString() string
     RefString returns the $ref value.
 
+func (sr *SchemaRef) ToJSONSchema(components Schemas) (json.RawMessage, error)
+    ToJSONSchema exports an OpenAPI 3.1 Schema Object as a standalone JSON
+    Schema Draft 2020-12 document. Pass the source document's Components.Schemas
+    to resolve component references. OpenAPI annotations and extensions
+    are retained as annotations; discriminator mappings are not rewritten.
+    The source document is not modified.
+
+        schemas := doc.Components.Schemas
+        data, err := schemas["CreateThingRequest"].ToJSONSchema(schemas)
+
+    Only references to schema nodes in components of that document are bundled.
+    Non-component references, $dynamicRef, nested $id resources and unsupported
+    dialects (including inherited dialects) are rejected. Relative $id values
+    are valid JSON Schema, but this standalone export cannot preserve the source
+    document base, so a root $id must be an absolute URI without a fragment.
+    Repeated anchors within the root or a single component are rejected.
+    When separately copied components share an anchor, later copies omit that
+    anchor because all exported references use JSON pointers. This method is
+    for OpenAPI 3.1 only; it cannot infer a source document's OpenAPI version.
+    Legacy nullable: true and boolean exclusiveMinimum or exclusiveMaximum
+    are rejected, but other OpenAPI 3.0 schemas may export with different
+    semantics (including active $ref siblings). The Schema representation does
+    not distinguish an absent const from an explicitly null const; this export
+    cannot recover information it has lost. This method is not a complete schema
+    validator.
+
+    This is a JSON Schema export, not an MCP inputSchema adapter. If a consumer
+    requires an explicit root type, export the component declaring that type;
+    a pure $ref stays a $ref.
+
 func (x *SchemaRef) UnmarshalJSON(data []byte) error
     UnmarshalJSON sets SchemaRef to a copy of data.
 
