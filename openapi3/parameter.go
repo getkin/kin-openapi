@@ -403,7 +403,7 @@ func (parameter *Parameter) Validate(ctx context.Context, opts ...ValidationOpti
 					if err := v.Validate(ctx); err != nil {
 						return &ParameterExampleValidationError{ExampleName: k, Cause: err}
 					}
-					if err := validateExampleValue(ctx, v.Value.Value, schema.Value); err != nil {
+					if err := validateNamedExampleValue(ctx, v.Value, schema.Value); err != nil {
 						return newSchemaValueError("example",
 							&ParameterExampleValidationError{ExampleName: k, Cause: err},
 							exampleValueOrigin(v.Value, parameter.Origin))

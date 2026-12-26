@@ -114,6 +114,9 @@ func TestHeaderExamplesThatRemainValid(t *testing.T) {
 		"a matching named example": `              schema: { type: integer }
               examples:
                 one: { value: 7 }`,
+		"an external example": `              schema: { type: string }
+              examples:
+                trace: { externalValue: 'https://example.org/trace.txt' }`,
 		"examples alongside content rather than schema": `              content:
                 application/json:
                   schema: { type: string }

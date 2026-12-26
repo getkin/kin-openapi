@@ -334,6 +334,7 @@ for _, path := range doc.Paths.InMatchingOrder() {
 * An integer `format` now rejects a value outside the int64 range when validating against an OpenAPI 3.1+ schema (`openapi3.EnableJSONSchema2020()`, hence `openapi3filter` on such a document), as the built-in validator already did. `format: int64` used to accept `1e19`.
 * The `date-time` string format now only accepts a leap second (second `60`) on the last minute of a UTC day, once the time offset is applied, as in `1998-12-31T23:59:60Z` or `1998-12-31T15:59:60-08:00`. A value such as `1998-12-31T12:00:60Z` or `1998-12-31T23:59:60-08:00` used to pass, and so did schema examples and defaults made of them in `(*openapi3.T).Validate(..)`.
 * `(*openapi3.Header).Validate(..)` now validates the examples of a Header Object, as a Parameter Object already does.
+* `(*openapi3.T).Validate(..)` no longer treats an example with `externalValue` as a JSON `null` when checking a media type, parameter or header against its schema. The external value is not fetched.
 * With `openapi3.DisableExamplesValidation()`, `(*openapi3.Parameter).Validate(..)` now still reports a Parameter Object's unknown fields. A parameter that has a `schema` used to skip that check altogether under this option, unlike one that has `content` and unlike a Media Type Object.
 
 ### v0.154.0
