@@ -686,6 +686,35 @@ func TestExportComponentSchemasForTimeProp(t *testing.T) {
 	}, "Expected no schema for time.Time property but got one: %s", schema)
 }
 
+func TestExportComponentSchemasResolved(t *testing.T) {
+	t.Parallel()
+
+	type Node struct {
+		Children []*Node `json:"children"`
+	}
+	type Wrapper struct {
+		Root  Node  `json:"root"`
+		Other *Node `json:"other"`
+	}
+
+	schemas := make(openapi3.Schemas)
+	ref, err := openapi3gen.NewSchemaRefForValue(&Wrapper{}, schemas,
+		openapi3gen.CreateComponentSchemas(openapi3gen.ExportComponentSchemasOptions{ExportComponentSchemas: true}),
+	)
+	require.NoError(t, err)
+	require.NoError(t, ref.Validate(t.Context()))
+
+	require.Contains(t, schemas, "Node")
+	node := schemas["Node"].Value
+	require.Same(t, node, ref.Value.Properties["root"].Value)
+	require.Same(t, node, ref.Value.Properties["other"].Value)
+	require.Same(t, node, node.Properties["children"].Value.Items.Value)
+
+	data, err := json.Marshal(ref.Value.Properties["root"])
+	require.NoError(t, err)
+	require.JSONEq(t, `{"$ref":"#/components/schemas/Node"}`, string(data))
+}
+
 // TestExportComponentSchemasNoNullableOnBody verifies that a struct reached
 // via *T (e.g. as the Data field of `Response[*Channel]`) does not pollute
 // its exported component definition with `nullable: true`. The component
