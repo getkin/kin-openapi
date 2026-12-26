@@ -15,3 +15,5 @@ require (
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/text v0.14.0 // indirect
 )
+
+replace go.yaml.in/yaml/v4 => github.com/oasdiff/go-yaml/v4 v4.0.0-20261226121022-27c70cbe980e

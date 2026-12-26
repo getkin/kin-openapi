@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
+	"go.yaml.in/yaml/v4/plugin/nodeend"
 
 	"github.com/getkin/kin-openapi/internal/nodeindex"
 )
@@ -86,11 +88,27 @@ func unmarshalErrors(jsonErr, yamlErr error) error {
 // parseYAML parses data into root. Documents are UTF-8: the YAML parser would
 // read one starting with a UTF-16 byte order mark as UTF-16, which neither
 // the JSON path nor the line numbers of origins account for.
-func parseYAML(data []byte, root *yaml.Node) error {
+//
+// The parser reports where each node ends to ends, when it is not nil.
+func parseYAML(data []byte, root *yaml.Node, ends *nodeend.Plugin) error {
 	if bytes.HasPrefix(data, []byte{0xff, 0xfe}) || bytes.HasPrefix(data, []byte{0xfe, 0xff}) {
 		return errors.New("only UTF-8 documents are supported, not UTF-16")
 	}
-	return yaml.Unmarshal(data, root)
+	opts := []yaml.Option{yaml.WithV3Defaults()}
+	if ends != nil {
+		opts = append(opts, yaml.WithPlugin(ends))
+	}
+	// yaml.Unmarshal takes no options. A loader that is read once does what
+	// Unmarshal does: it decodes the first document, and nothing when the
+	// input holds none.
+	loader, err := yaml.NewLoader(bytes.NewReader(data), opts...)
+	if err != nil {
+		return err
+	}
+	if err := loader.Load(root); err != nil && err != io.EOF {
+		return err
+	}
+	return nil
 }
 
 // unmarshalYAML decodes data into v in one parse, straight into the types via
@@ -98,7 +116,11 @@ func parseYAML(data []byte, root *yaml.Node) error {
 // too, since JSON parses as YAML.
 func unmarshalYAML(data []byte, v any, includeOrigin bool, file string) (*originTree, error) {
 	var root yaml.Node
-	if err := parseYAML(data, &root); err != nil {
+	var nodeEnds *nodeend.Plugin
+	if includeOrigin {
+		nodeEnds = nodeend.New()
+	}
+	if err := parseYAML(data, &root, nodeEnds); err != nil {
 		return nil, err
 	}
 	if err := prepareScalars(&root); err != nil {
@@ -108,7 +130,7 @@ func unmarshalYAML(data []byte, v any, includeOrigin bool, file string) (*origin
 	var ends *nodeindex.Index
 	if includeOrigin {
 		var release func()
-		ends, release = installOriginState(&root, data, file)
+		ends, release = installOriginState(&root, nodeEnds, file)
 		defer release()
 	}
 
@@ -140,10 +162,9 @@ func unmarshalYAML(data []byte, v any, includeOrigin bool, file string) (*origin
 // whole node tree, which leaving it set would pin until the next decode
 // replaced it, whether or not anything kept the tree. A caller that does need
 // it gets it on the returned originTree.
-func installOriginState(root *yaml.Node, data []byte, file string) (*nodeindex.Index, func()) {
+func installOriginState(root *yaml.Node, nodeEnds *nodeend.Plugin, file string) (*nodeindex.Index, func()) {
 	originMu.Lock()
-	// Ends are derived from the tree, the parser reporting only starts.
-	ends := nodeindex.New(root, data)
+	ends := nodeindex.New(root, nodeEnds)
 	originState.Store(&originDecode{file: file, ends: ends})
 	return ends, func() {
 		originState.Store(nil)
