@@ -1706,7 +1706,8 @@ func FromV3SecurityScheme(ref *openapi3.SecuritySchemeRef) (*openapi2.SecuritySc
 	}
 	switch securityScheme.Type {
 	case "http":
-		switch securityScheme.Scheme {
+		// Scheme names are case-insensitive (RFC 7235).
+		switch strings.ToLower(securityScheme.Scheme) {
 		case "basic":
 			result.Type = "basic"
 		default:
