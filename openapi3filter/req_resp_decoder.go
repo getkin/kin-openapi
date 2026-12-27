@@ -285,6 +285,10 @@ func decodeValueGuarded(dec valueDecoder, param string, sm *openapi3.Serializati
 	}
 	seen = append(seen, schema.Value)
 
+	if decodesByOwnType(schema) {
+		return dec.DecodePrimitive(param, sm, schema)
+	}
+
 	if len(schema.Value.AllOf) > 0 {
 		var value any
 		var err error
@@ -625,6 +629,10 @@ func (d *urlValuesDecoder) parseArray(raw []string, schemaRef *openapi3.SchemaRe
 }
 
 func parseValue(v string, schema *openapi3.SchemaRef) (any, error) {
+	if decodesByOwnType(schema) {
+		return parsePrimitive(v, schema)
+	}
+
 	if len(schema.Value.AllOf) > 0 {
 		var value any
 		var err error
@@ -880,6 +888,25 @@ func isCompositeSchema(schema *openapi3.SchemaRef) bool {
 		return false
 	}
 	return len(schema.Value.AllOf) > 0 || len(schema.Value.AnyOf) > 0 || len(schema.Value.OneOf) > 0
+}
+
+// decodesByOwnType tells whether a schema with allOf, anyOf or oneOf is decoded by
+// its own primitive type, which its subschemas often leave out, as in
+// {type: string, oneOf: [{format: date}, {format: date-time}]}.
+// Nested subschemas and "not" are left to decodeValueGuarded, as they can be circular.
+func decodesByOwnType(schema *openapi3.SchemaRef) bool {
+	types := schema.Value.Type.Slice()
+	if len(types) != 1 || types[0] == "array" || types[0] == "object" || schema.Value.Not != nil {
+		return false
+	}
+	for _, schemas := range []openapi3.SchemaRefs{schema.Value.AllOf, schema.Value.AnyOf, schema.Value.OneOf} {
+		for _, sr := range schemas {
+			if isCompositeSchema(sr) || sr.Value.Not != nil {
+				return false
+			}
+		}
+	}
+	return isCompositeSchema(schema)
 }
 
 func (d *cookieParamDecoder) DecodePrimitive(param string, sm *openapi3.SerializationMethod, schema *openapi3.SchemaRef) (any, bool, error) {
@@ -1146,6 +1173,7 @@ func buildResObj(params map[string]any, parentKeys []string, key string, schema 
 	if key != "" {
 		mapKeys = append(mapKeys, key)
 	}
+	composite := !decodesByOwnType(schema)
 
 	switch {
 	case schema.Value.Type.Is("array"):
@@ -1217,11 +1245,11 @@ func buildResObj(params map[string]any, parentKeys []string, key string, schema 
 		}
 
 		return resultMap, nil
-	case len(schema.Value.AnyOf) > 0:
+	case composite && len(schema.Value.AnyOf) > 0:
 		return buildFromSchemas(schema.Value.AnyOf, params, parentKeys, key)
-	case len(schema.Value.OneOf) > 0:
+	case composite && len(schema.Value.OneOf) > 0:
 		return buildFromSchemas(schema.Value.OneOf, params, parentKeys, key)
-	case len(schema.Value.AllOf) > 0:
+	case composite && len(schema.Value.AllOf) > 0:
 		return buildFromSchemas(schema.Value.AllOf, params, parentKeys, key)
 	default:
 		val, ok := deepGet(params, mapKeys...)
