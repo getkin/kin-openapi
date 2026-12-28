@@ -117,7 +117,7 @@ func TestJSONSchema2020Validator_OpenAPI31Features(t *testing.T) {
 
 	t.Run("const validation", func(t *testing.T) {
 		schema := &openapi3.Schema{
-			Const: "fixed-value",
+			Const: new(any("fixed-value")),
 		}
 
 		err := schema.VisitJSON("fixed-value", openapi3.EnableJSONSchema2020())

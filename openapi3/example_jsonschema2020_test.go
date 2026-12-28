@@ -33,7 +33,7 @@ func Example_jsonSchema2020Validator() {
 			"status": &openapi3.SchemaRef{
 				Value: &openapi3.Schema{
 					// Const keyword - OpenAPI 3.1 feature
-					Const: "active",
+					Const: new(any("active")),
 				},
 			},
 		},
@@ -111,7 +111,7 @@ func Example_typeArrayWithNull() {
 // Example demonstrates the const keyword
 func Example_constKeyword() {
 	schema := &openapi3.Schema{
-		Const: "production",
+		Const: new(any("production")),
 	}
 
 	if err := schema.VisitJSON("production", openapi3.EnableJSONSchema2020()); err == nil {
