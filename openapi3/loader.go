@@ -1823,11 +1823,10 @@ var refSiblingAnnotations = map[string]struct{}{
 //
 // In JSON Schema 2020-12 the keywords next to a $ref apply alongside it: an
 // instance must satisfy both the referenced schema and its siblings. So the
-// annotations above override the referenced schema's, while every other
-// keyword is added as one more allOf entry rather than replacing the
-// referenced schema's own: a sibling maxLength: 10 next to a $ref to a schema
-// with maxLength: 3 still rejects "abcd". Value thus keeps the shape of the
-// referenced schema, with its properties, type and so on.
+// annotations above override the referenced schema's, while assertions go
+// into one more allOf entry. A sibling maxLength: 10 next to a $ref to a
+// schema with maxLength: 3 still rejects "abcd". Where possible Value keeps
+// the shape of the referenced schema, with its properties, type and so on.
 //
 // It works on a copy so a schema shared by other references is not mutated.
 func (component *SchemaRef) applyRefSiblings(isOpenAPI31OrLater bool) {
@@ -1840,7 +1839,7 @@ func (component *SchemaRef) applyRefSiblings(isOpenAPI31OrLater bool) {
 		return
 	}
 	component.target = component.Value
-	var annotations, assertions []string
+	var direct, assertions []string
 	for _, field := range component.extra {
 		// An extension describes the member carrying the $ref and asserts
 		// nothing about the value, so it belongs on the copy rather than in
@@ -1848,15 +1847,29 @@ func (component *SchemaRef) applyRefSiblings(isOpenAPI31OrLater bool) {
 		if strings.HasPrefix(field, "x-") {
 			continue
 		}
-		if _, ok := refSiblingAnnotations[field]; ok {
-			annotations = append(annotations, field)
+		// An unevaluated keyword must see what both the target and the
+		// other siblings evaluated (JSON Schema 2020-12 §11). Inside the
+		// allOf entry it would see only the siblings.
+		_, annotation := refSiblingAnnotations[field]
+		if annotation || field == "unevaluatedProperties" || field == "unevaluatedItems" {
+			direct = append(direct, field)
 		} else {
 			assertions = append(assertions, field)
 		}
 	}
 	schemaCopy := *component.Value
-	if component.sibling != nil {
-		applySiblingSchemaFields(&schemaCopy, component.sibling, annotations)
+	if sibling := component.sibling; sibling != nil {
+		// Keep an existing unevaluated rule in its own scope. A boolean
+		// target also needs a wrapper since it cannot carry keywords.
+		wrap := func(target, local BoolSchema) bool {
+			return local != (BoolSchema{}) && (target != (BoolSchema{}) || schemaCopy.Always != nil)
+		}
+		if wrap(schemaCopy.UnevaluatedProperties, sibling.UnevaluatedProperties) ||
+			wrap(schemaCopy.UnevaluatedItems, sibling.UnevaluatedItems) {
+			schemaCopy = Schema{Origin: component.Origin, AllOf: SchemaRefs{{Value: component.target}}}
+			schemaCopy.inheritDialect(sibling.Dialect())
+		}
+		applySiblingSchemaFields(&schemaCopy, sibling, direct)
 	}
 	if len(component.Extensions) != 0 {
 		extensions := make(map[string]any, len(schemaCopy.Extensions)+len(component.Extensions))
