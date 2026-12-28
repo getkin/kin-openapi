@@ -373,7 +373,10 @@ func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type
 				ff := getStructField(t, fieldInfo)
 				if !fieldInfo.HasJSONTag && g.opts.useAllExportedFields {
 					if tag, ok := ff.Tag.Lookup("yaml"); ok && tag != "-" {
-						fieldName = tag
+						// The name can be followed by options such as omitempty.
+						if name, _, _ := strings.Cut(tag, ","); name != "" {
+							fieldName = name
+						}
 					}
 				}
 
