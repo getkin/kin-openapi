@@ -40,6 +40,25 @@ func TestExamplesSchemaValidation(t *testing.T) {
    `,
 		},
 		{
+			name: "external_parameter_example",
+			parametersExample: `
+          examples:
+            count:
+              externalValue: https://example.org/count.txt
+`,
+		},
+		{
+			name: "invalid_inline_example_after_external_example",
+			parametersExample: `
+          examples:
+            external:
+              externalValue: https://example.org/count.txt
+            inline:
+              value: not-an-integer
+`,
+			errContains: `invalid example: inline`,
+		},
+		{
 			name: "invalid_parameter_example",
 			parametersExample: `
           example: abcd
@@ -84,6 +103,19 @@ func TestExamplesSchemaValidation(t *testing.T) {
         email: good@mail.com
         password: password
    `,
+		},
+		{
+			name: "external_response_example_ref",
+			mediaTypeResponseExample: `
+              examples:
+                user:
+                  $ref: '#/components/examples/User'
+`,
+			componentExamples: `
+  examples:
+    User:
+      externalValue: https://example.org/user.json
+`,
 		},
 		{
 			name: "invalid_mediatype_examples",

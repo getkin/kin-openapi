@@ -105,7 +105,7 @@ func (header *Header) Validate(ctx context.Context, opts ...ValidationOption) er
 					if err := v.Validate(ctx); err != nil {
 						return &HeaderExampleValidationError{ExampleName: k, Cause: err}
 					}
-					if err := validateExampleValue(ctx, v.Value.Value, schema.Value); err != nil {
+					if err := validateNamedExampleValue(ctx, v.Value, schema.Value); err != nil {
 						return newSchemaValueError("example",
 							&HeaderExampleValidationError{ExampleName: k, Cause: err},
 							exampleValueOrigin(v.Value, header.Origin))
