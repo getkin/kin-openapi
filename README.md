@@ -337,6 +337,7 @@ for _, path := range doc.Paths.InMatchingOrder() {
 * With `openapi3.DisableExamplesValidation()`, `(*openapi3.Parameter).Validate(..)` now still reports a Parameter Object's unknown fields. A parameter that has a `schema` used to skip that check altogether under this option, unlike one that has `content` and unlike a Media Type Object.
 * `openapi3filter` now decodes the arrays sent for a schema of type `[array, "null"]`, as OpenAPI 3.1 writes a nullable array, in parameters, response headers and `application/x-www-form-urlencoded` properties. They used to be rejected or, for a property encoded as `pipeDelimited` or `spaceDelimited`, ignored: their items are now validated.
 * `openapi3.Schema.Const` field type changed from `any` to `*any`, so that `const: null` is kept: it used to be dropped when loading a document. Use e.g. `new(any("x"))` instead of `"x"`, and `new(any)` for `const: null`.
+* `openapi3filter.ValidateResponse` now returns an error on a response header whose ref has not been resolved, as it already does for an unresolved Response Object and as `(*openapi3.HeaderRef).Validate(..)` does. Validating a response against a document built or amended in code that holds such a header used to panic with a nil pointer dereference.
 
 ### v0.154.0
 * Removed `openapi3.Ptr[T any](T) *T`, `openapi3.BoolPtr(..)`, `openapi3.Float64Ptr(..)`, `openapi3.Int64Ptr(..)` and `openapi3.Uint64Ptr(..)` now that Go 1.26 is the minimum supported version: use `new(..)` instead, e.g. `new(true)` or `new(0.0)` for a `*float64`.
