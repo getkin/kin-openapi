@@ -167,6 +167,63 @@ func TestValidatingRequestParameterAndSetDefault(t *testing.T) {
 	require.Equal(t, http.ErrNoCookie, err)
 }
 
+func TestSetDefaultWritesNumbersWithoutExponent(t *testing.T) {
+	t.Parallel()
+
+	const spec = `
+openapi: 3.0.3
+info: {title: title, version: 1.0.0}
+paths:
+  /items:
+    get:
+      parameters:
+      - {in: query, name: limit, schema: {type: integer, default: 1000000}}
+      - {in: query, name: step, schema: {type: number, default: 0.00001}}
+      - {in: query, name: ids, schema: {type: array, items: {type: integer}, default: [1000000, 2]}}
+      - {in: query, name: csv, explode: false, schema: {type: array, items: {type: integer}, default: [1000000, 2]}}
+      - {in: header, name: X-Max-Bytes, schema: {type: integer, default: 10485760}}
+      - {in: cookie, name: size, schema: {type: integer, default: 10485760}}
+      responses:
+        '200': {description: OK}
+`
+
+	sl := openapi3.NewLoader()
+	doc, err := sl.LoadFromData([]byte(spec))
+	require.NoError(t, err)
+	err = doc.Validate(sl.Context)
+	require.NoError(t, err)
+	router, err := gorillamux.NewRouter(doc)
+	require.NoError(t, err)
+
+	httpReq, err := http.NewRequest(http.MethodGet, "/items", nil)
+	require.NoError(t, err)
+	route, pathParams, err := router.FindRoute(httpReq)
+	require.NoError(t, err)
+
+	validate := func() error {
+		return ValidateRequest(sl.Context, &RequestValidationInput{
+			Request:    httpReq,
+			PathParams: pathParams,
+			Route:      route,
+		})
+	}
+	require.NoError(t, validate())
+
+	require.Equal(t, url.Values{
+		"limit": {"1000000"},
+		"step":  {"0.00001"},
+		"ids":   {"1000000", "2"},
+		"csv":   {"1000000,2"},
+	}, httpReq.URL.Query())
+	require.Equal(t, "10485760", httpReq.Header.Get("X-Max-Bytes"))
+	cookie, err := httpReq.Cookie("size")
+	require.NoError(t, err)
+	require.Equal(t, "10485760", cookie.Value)
+
+	// The request with its defaults set is itself valid
+	require.NoError(t, validate())
+}
+
 func TestValidateRequestBodyAndSetDefault(t *testing.T) {
 	t.Parallel()
 
