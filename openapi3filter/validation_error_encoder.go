@@ -175,7 +175,9 @@ func convertSchemaError(e *RequestError, innerErr *openapi3.SchemaError) *Valida
 			toJSONPointer(innerErr.JSONPointer()),
 			strings.Join(enums, ", "))
 		value := fmt.Sprint(innerErr.Value)
+		// The hint spells a query string, so it only applies to query parameters.
 		if e.Parameter != nil &&
+			e.Parameter.In == openapi3.ParameterInQuery &&
 			(e.Parameter.Explode == nil || *e.Parameter.Explode) &&
 			(e.Parameter.Style == "" || e.Parameter.Style == "form") &&
 			strings.Contains(value, ",") {
