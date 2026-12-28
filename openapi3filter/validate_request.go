@@ -253,12 +253,32 @@ func ValidateParameter(ctx context.Context, input *RequestValidationInput, param
 				populateDefaultQueryParameters(q, parameter.Name, value, sm)
 				req.URL.RawQuery = q.Encode()
 			case openapi3.ParameterInHeader:
-				req.Header.Add(parameter.Name, fmt.Sprint(value))
+				// Headers use the simple style: array items are separated by commas.
+				if items, ok := value.([]any); ok {
+					req.Header.Add(parameter.Name, joinValues(items, ","))
+				} else {
+					req.Header.Add(parameter.Name, fmt.Sprint(value))
+				}
 			case openapi3.ParameterInCookie:
-				req.AddCookie(&http.Cookie{
-					Name:  parameter.Name,
-					Value: fmt.Sprint(value),
-				})
+				sm, err := parameter.SerializationMethod()
+				if err != nil {
+					return &RequestError{Input: input, Parameter: parameter, Err: err}
+				}
+				values := []any{value}
+				if items, ok := value.([]any); ok {
+					if sm.Explode {
+						// Every item is a cookie of its own.
+						values = items
+					} else {
+						values = []any{joinValues(items, ",")}
+					}
+				}
+				for _, v := range values {
+					req.AddCookie(&http.Cookie{
+						Name:  parameter.Name,
+						Value: fmt.Sprint(v),
+					})
+				}
 			}
 		}
 	}
