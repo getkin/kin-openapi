@@ -458,8 +458,11 @@ func formDataBody(bodies map[string]*openapi3.SchemaRef, reqs map[string]bool, c
 		Properties: bodies,
 		Required:   requireds,
 	}
+	// A required field makes the body required. OpenAPI 3 defaults
+	// requestBody.required to false, so the field list alone would let a
+	// request with no body through (#1555).
 	return &openapi3.RequestBodyRef{
-		Value: openapi3.NewRequestBody().WithSchema(schema, consumes),
+		Value: openapi3.NewRequestBody().WithSchema(schema, consumes).WithRequired(len(requireds) > 0),
 	}
 }
 

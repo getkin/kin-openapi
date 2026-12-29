@@ -990,7 +990,8 @@ const exampleV3 = `
 								"type": "object"
 							}
 						}
-					}
+					},
+					"required": true
 				},
 				"responses": {
 					"default": {
@@ -1157,7 +1158,7 @@ func TestConvOpenAPIV2ToV3WithPathItemRequestBodyParams(t *testing.T) {
 		formData    string
 	}{
 		{"body", `{"name":"pet","in":"body","required":true,"schema":{"type":"object"}}`, `"consumes": ["application/json"],`, "application/json", true, &openapi3.Types{"object"}, ""},
-		{"formData", `{"name":"name","in":"formData","required":true,"type":"string"}`, `"consumes": ["application/x-www-form-urlencoded"],`, "application/x-www-form-urlencoded", false, nil, "name"},
+		{"formData", `{"name":"name","in":"formData","required":true,"type":"string"}`, `"consumes": ["application/x-www-form-urlencoded"],`, "application/x-www-form-urlencoded", true, nil, "name"},
 	} {
 		t.Run(testcase.name, func(t *testing.T) {
 			t.Parallel()

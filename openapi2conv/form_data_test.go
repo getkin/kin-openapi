@@ -52,8 +52,11 @@ func TestFormDataRoundTrip(t *testing.T) {
 	doc3, err := openapi2conv.ToV3(&doc2)
 	require.NoError(t, err)
 
-	// The required field is named on the object, as OpenAPI 3 requires.
+	// The required field is named on the object, as OpenAPI 3 requires,
+	// and it makes the body itself required. requestBody.required
+	// defaults to false, so the field list alone would not (#1555).
 	body := doc3.Paths.Value("/upload").Post.RequestBody.Value
+	require.True(t, body.Required)
 	require.Equal(t, []string{"file"}, body.Content["multipart/form-data"].Schema.Value.Required)
 
 	back, err := openapi2conv.FromV3(doc3)
@@ -71,6 +74,38 @@ func TestFormDataRoundTrip(t *testing.T) {
 
 	require.Empty(t, params["note"].Format)
 	require.False(t, params["note"].Required)
+}
+
+// TestFormDataOptionalBodyStaysOptional pins that a form whose fields are all
+// optional does not make the body required. Only a required field does (#1555).
+func TestFormDataOptionalBodyStaysOptional(t *testing.T) {
+	t.Parallel()
+
+	const spec = `{
+		"swagger": "2.0",
+		"info": {"title": "Example", "version": "1"},
+		"paths": {
+			"/note": {
+				"post": {
+					"consumes": ["multipart/form-data"],
+					"parameters": [
+						{"name": "note", "in": "formData", "type": "string", "required": false}
+					],
+					"responses": {"200": {"description": "OK"}}
+				}
+			}
+		}
+	}`
+
+	var doc2 openapi2.T
+	require.NoError(t, json.Unmarshal([]byte(spec), &doc2))
+
+	doc3, err := openapi2conv.ToV3(&doc2)
+	require.NoError(t, err)
+
+	body := doc3.Paths.Value("/note").Post.RequestBody.Value
+	require.False(t, body.Required)
+	require.Empty(t, body.Content["multipart/form-data"].Schema.Value.Required)
 }
 
 // TestFormDataRequiredOnTheObject pins that required is read from the object
