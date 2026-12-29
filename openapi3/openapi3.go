@@ -273,7 +273,7 @@ func (doc *T) Validate(ctx context.Context, opts ...ValidationOption) error {
 	if doc.IsOpenAPI32OrLater() {
 		opts = append(opts, IsOpenAPI32OrLater())
 	}
-	ctx = WithValidationOptions(ctx, opts...)
+	ctx = withValidSchemas(WithValidationOptions(ctx, opts...))
 	me := newErrCollector(ctx)
 
 	if doc.OpenAPI == "" {
