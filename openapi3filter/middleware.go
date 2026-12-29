@@ -184,6 +184,13 @@ type responseWrapper interface {
 	bodyContents() []byte
 }
 
+// isInformational reports whether status is an interim 1xx status, such as 103
+// Early Hints, after which the handler still writes the final status.
+// 101 Switching Protocols is final.
+func isInformational(status int) bool {
+	return status >= 100 && status < 200 && status != http.StatusSwitchingProtocols
+}
+
 type warnResponseWrapper struct {
 	w             http.ResponseWriter
 	headerWritten bool
@@ -211,6 +218,11 @@ func (wr *warnResponseWrapper) Write(b []byte) (int, error) {
 // WriteHeader implements http.ResponseWriter.
 func (wr *warnResponseWrapper) WriteHeader(status int) {
 	if !wr.headerWritten {
+		if isInformational(status) {
+			// The final status is still to come.
+			wr.w.WriteHeader(status)
+			return
+		}
 		// If the header hasn't been written, record the status for response
 		// validation.
 		wr.status = status
@@ -266,6 +278,12 @@ func (wr *strictResponseWrapper) Write(b []byte) (int, error) {
 // WriteHeader implements http.ResponseWriter.
 func (wr *strictResponseWrapper) WriteHeader(status int) {
 	if !wr.headerWritten {
+		if isInformational(status) {
+			// Sent right away, as net/http does: the response that gets
+			// buffered and validated is the final one.
+			wr.w.WriteHeader(status)
+			return
+		}
 		wr.status = status
 		wr.headerWritten = true
 	}
