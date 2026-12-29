@@ -157,10 +157,38 @@ func isExternalRef(ref string, parentIsExternal bool) bool {
 	return ref != "" && (!strings.HasPrefix(ref, "#/components/") || parentIsExternal)
 }
 
+// keepDialect writes the dialect of a schema from another document as its
+// $schema, so that moving it into the root document does not change it.
+func (doc *T) keepDialect(s *Schema) {
+	// A boolean schema has no keywords, and $schema is not one of OpenAPI 3.0's.
+	if s == nil || s.Always != nil || !doc.IsOpenAPI31OrLater() {
+		return
+	}
+	if dialect := s.Dialect(); dialect != doc.JSONSchemaDialect {
+		s.SchemaDialect = dialect
+	}
+}
+
+// keepInlineDialect is keepDialect for a schema written inline in a parameter
+// or media type that may come from another document.
+func (doc *T) keepInlineDialect(s *SchemaRef, parentIsExternal bool) {
+	if s != nil && s.Ref == "" && parentIsExternal {
+		doc.keepDialect(s.Value)
+	}
+}
+
 func (doc *T) addSchemaToSpec(s *SchemaRef, refNameResolver RefNameResolver, parentIsExternal bool) bool {
 	if s == nil || !isExternalRef(s.Ref, parentIsExternal) || s.RefPath() == nil {
 		return false
 	}
+
+	// A $ref with siblings has a copy of its target as Value, with the siblings
+	// applied: the component is the target itself.
+	value := s.Value
+	if s.target != nil {
+		value = s.target
+	}
+	doc.keepDialect(value)
 
 	name := refNameResolver(doc, s)
 	if doc.Components != nil {
@@ -175,12 +203,6 @@ func (doc *T) addSchemaToSpec(s *SchemaRef, refNameResolver RefNameResolver, par
 	}
 	if doc.Components.Schemas == nil {
 		doc.Components.Schemas = make(Schemas)
-	}
-	// A $ref with siblings has a copy of its target as Value, with the siblings
-	// applied: the component is the target itself.
-	value := s.Value
-	if s.target != nil {
-		value = s.target
 	}
 	doc.Components.Schemas[name] = value.NewRef()
 	s.Ref = "#/components/schemas/" + name
@@ -462,6 +484,7 @@ func (doc *T) derefContent(c Content, refNameResolver RefNameResolver, parentIsE
 		if mediatype == nil {
 			continue
 		}
+		doc.keepInlineDialect(mediatype.Schema, parentIsExternal)
 		doc.derefSchemaRef(mediatype.Schema, refNameResolver, parentIsExternal)
 		doc.derefExamples(mediatype.Examples, refNameResolver, parentIsExternal)
 		for _, name := range componentNames(mediatype.Encoding) {
@@ -507,6 +530,7 @@ func (doc *T) derefResponseBodies(es ResponseBodies, refNameResolver RefNameReso
 func (doc *T) derefParameter(p Parameter, refNameResolver RefNameResolver, parentIsExternal bool) {
 	doc.derefExamples(p.Examples, refNameResolver, parentIsExternal)
 	doc.derefContent(p.Content, refNameResolver, parentIsExternal)
+	doc.keepInlineDialect(p.Schema, parentIsExternal)
 	doc.derefSchemaRef(p.Schema, refNameResolver, parentIsExternal)
 }
 
