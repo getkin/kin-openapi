@@ -26,6 +26,14 @@ func TestPattern(t *testing.T) {
 	require.NoError(t, schema.VisitJSON("中文"))
 	require.Error(t, schema.VisitJSON("abc"))
 
+	// A surrogate pair is one code point above the BMP in ECMA-262, so the
+	// pair must become a single Go escape: two surrogate escapes compile in
+	// Go but match nothing a JSON string can hold.
+	require.Equal(t, `^\x{1f600}$`, intoGoRegexp(`^\uD83D\uDE00$`))
+	schema = NewStringSchema().WithPattern(`^\uD83D\uDE00$`)
+	require.NoError(t, schema.VisitJSON("\U0001f600"))
+	require.Error(t, schema.VisitJSON("a"))
+
 	schema = NewStringSchema().WithPattern(`^\\u00AB$`)
 	require.NoError(t, schema.VisitJSON(`\u00AB`))
 	require.Error(t, schema.VisitJSON("\\«"))
