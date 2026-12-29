@@ -406,6 +406,64 @@ paths:
 	assert.Equal(t, 0.0, *total.ExclusiveMin.Value)
 }
 
+func TestUpgrade_WalksEverySchemaLocation(t *testing.T) {
+	t.Parallel()
+
+	// Each schema below is only reachable through the location its name tells.
+	doc := loadV30(t, `
+openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /pets:
+    parameters:
+      - name: path-item-parameter-content
+        in: query
+        content:
+          application/json:
+            schema: {type: string, nullable: true}
+    get:
+      responses:
+        "200":
+          description: ok
+          headers:
+            X-Response-Header-Content:
+              content:
+                application/json:
+                  schema: {type: string, nullable: true}
+components:
+  responses:
+    Pets:
+      description: ok
+      headers:
+        X-Component-Response-Header-Content:
+          content:
+            application/json:
+              schema: {type: string, nullable: true}
+  callbacks:
+    onPet:
+      '{$request.query.url}':
+        post:
+          requestBody:
+            content:
+              application/json:
+                schema: {type: string, nullable: true}
+          responses:
+            "200":
+              description: ok
+`)
+	upgradeAndAssertValid(t, doc)
+
+	visited := 0
+	err := doc.WalkSchemas(func(jsonPointer string, schema *openapi3.SchemaRef) error {
+		visited++
+		assert.False(t, schema.Value.Nullable, jsonPointer)
+		assert.Equal(t, openapi3.Types{"string", "null"}, *schema.Value.Type, jsonPointer)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 4, visited)
+}
+
 // ---------------------------------------------------------------------------
 // Cycle safety
 // ---------------------------------------------------------------------------
@@ -444,6 +502,45 @@ func TestUpgrade_CycleSafe(t *testing.T) {
 	// Sanity: the rewrite still ran on the non-cyclic property.
 	name := cycle.Properties["name"].Value
 	assert.Equal(t, openapi3.Types{"string", "null"}, *name.Type)
+}
+
+func TestUpgrade_CallbackCycleSafe(t *testing.T) {
+	t.Parallel()
+
+	// The operation of a callback can list that same callback.
+	doc := loadV30(t, `
+openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /subscribe:
+    post:
+      callbacks:
+        onEvent:
+          $ref: '#/components/callbacks/onEvent'
+      responses:
+        "200":
+          description: ok
+components:
+  callbacks:
+    onEvent:
+      '{$request.query.url}':
+        post:
+          callbacks:
+            onEvent:
+              $ref: '#/components/callbacks/onEvent'
+          requestBody:
+            content:
+              application/json:
+                schema: {type: string, nullable: true}
+          responses:
+            "200":
+              description: ok
+`)
+	openapi3conv.Upgrade(doc)
+
+	body := doc.Components.Callbacks["onEvent"].Value.Value("{$request.query.url}").Post.RequestBody.Value
+	schema := body.Content["application/json"].Schema.Value
+	assert.Equal(t, openapi3.Types{"string", "null"}, *schema.Type)
 }
 
 // ---------------------------------------------------------------------------

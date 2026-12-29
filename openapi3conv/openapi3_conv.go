@@ -51,14 +51,11 @@ func Upgrade(doc *openapi3.T, opts ...Option) {
 		apply(&o)
 	}
 
-	w := &walker{
-		visited: map[*openapi3.Schema]struct{}{},
-		opts:    o,
-	}
-	w.walkDoc(doc)
+	r := &rewriter{opts: o}
+	_ = doc.WalkSchemas(r.rewrite) // rewrite never fails
 
 	if doc.OpenAPI != latestTargetVersion {
-		w.logf("openapi: %s -> %s", doc.OpenAPI, latestTargetVersion)
+		r.logf("openapi: %s -> %s", doc.OpenAPI, latestTargetVersion)
 		doc.OpenAPI = latestTargetVersion
 	}
 }
@@ -70,183 +67,30 @@ func UpgradeSchema(s *openapi3.Schema) {
 	if s == nil {
 		return
 	}
-	w := &walker{visited: map[*openapi3.Schema]struct{}{}}
-	w.walkSchema(s)
+	r := &rewriter{}
+	_ = openapi3.NewSchemaRef("", s).WalkSubtree(r.rewrite) // rewrite never fails
 }
 
-// walker carries cycle-tracking state and verbose output across the schema
-// graph. Each *Schema is visited at most once.
-type walker struct {
-	visited map[*openapi3.Schema]struct{}
-	opts    upgradeOptions
+// rewriter applies the schema-level rewrites and carries the verbose output.
+type rewriter struct {
+	opts upgradeOptions
 }
 
-func (w *walker) logf(format string, args ...any) {
-	if w.opts.verbose == nil {
+func (r *rewriter) logf(format string, args ...any) {
+	if r.opts.verbose == nil {
 		return
 	}
-	fmt.Fprintf(w.opts.verbose, format, args...)
-	fmt.Fprintln(w.opts.verbose)
+	fmt.Fprintf(r.opts.verbose, format, args...)
+	fmt.Fprintln(r.opts.verbose)
 }
 
-// walkDoc visits every Schema reachable from the document root.
-func (w *walker) walkDoc(doc *openapi3.T) {
-	if doc.Components != nil {
-		for _, sr := range doc.Components.Schemas {
-			w.walkSchemaRef(sr)
-		}
-		for _, pr := range doc.Components.Parameters {
-			if pr != nil && pr.Value != nil {
-				w.walkSchemaRef(pr.Value.Schema)
-				for _, mt := range pr.Value.Content {
-					w.walkMediaType(mt)
-				}
-			}
-		}
-		for _, hr := range doc.Components.Headers {
-			if hr != nil && hr.Value != nil {
-				w.walkSchemaRef(hr.Value.Schema)
-				for _, mt := range hr.Value.Content {
-					w.walkMediaType(mt)
-				}
-			}
-		}
-		for _, rb := range doc.Components.RequestBodies {
-			if rb != nil && rb.Value != nil {
-				for _, mt := range rb.Value.Content {
-					w.walkMediaType(mt)
-				}
-			}
-		}
-		for _, rr := range doc.Components.Responses {
-			if rr != nil && rr.Value != nil {
-				for _, mt := range rr.Value.Content {
-					w.walkMediaType(mt)
-				}
-				for _, hr := range rr.Value.Headers {
-					if hr != nil && hr.Value != nil {
-						w.walkSchemaRef(hr.Value.Schema)
-					}
-				}
-			}
-		}
-	}
-
-	for _, pathItem := range doc.Paths.Map() {
-		w.walkPathItem(pathItem)
-	}
-
-	for _, pathItem := range doc.Webhooks {
-		w.walkPathItem(pathItem)
-	}
-}
-
-func (w *walker) walkPathItem(pathItem *openapi3.PathItem) {
-	if pathItem == nil {
-		return
-	}
-	for _, pr := range pathItem.Parameters {
-		if pr != nil && pr.Value != nil {
-			w.walkSchemaRef(pr.Value.Schema)
-		}
-	}
-	for _, op := range pathItem.Operations() {
-		w.walkOperation(op)
-	}
-}
-
-func (w *walker) walkOperation(op *openapi3.Operation) {
-	if op == nil {
-		return
-	}
-	for _, pr := range op.Parameters {
-		if pr != nil && pr.Value != nil {
-			w.walkSchemaRef(pr.Value.Schema)
-			for _, mt := range pr.Value.Content {
-				w.walkMediaType(mt)
-			}
-		}
-	}
-	if op.RequestBody != nil && op.RequestBody.Value != nil {
-		for _, mt := range op.RequestBody.Value.Content {
-			w.walkMediaType(mt)
-		}
-	}
-	if op.Responses != nil {
-		for _, rr := range op.Responses.Map() {
-			if rr == nil || rr.Value == nil {
-				continue
-			}
-			for _, mt := range rr.Value.Content {
-				w.walkMediaType(mt)
-			}
-			for _, hr := range rr.Value.Headers {
-				if hr != nil && hr.Value != nil {
-					w.walkSchemaRef(hr.Value.Schema)
-				}
-			}
-		}
-	}
-	for _, cb := range op.Callbacks {
-		if cb == nil || cb.Value == nil {
-			continue
-		}
-		for _, pathItem := range cb.Value.Map() {
-			w.walkPathItem(pathItem)
-		}
-	}
-}
-
-func (w *walker) walkMediaType(mt *openapi3.MediaType) {
-	if mt == nil {
-		return
-	}
-	w.walkSchemaRef(mt.Schema)
-}
-
-func (w *walker) walkSchemaRef(sr *openapi3.SchemaRef) {
-	if sr == nil || sr.Value == nil {
-		return
-	}
-	w.walkSchema(sr.Value)
-}
-
-func (w *walker) walkSchema(s *openapi3.Schema) {
-	if s == nil {
-		return
-	}
-	if _, seen := w.visited[s]; seen {
-		return
-	}
-	w.visited[s] = struct{}{}
-
-	// Apply the rewrites at this node before descending — order doesn't
-	// matter, the transformations are independent.
-	w.rewriteNullable(s)
-	w.rewriteExclusiveBounds(s)
-	w.rewriteExample(s)
-
-	// Recurse into every child schema.
-	for _, sub := range s.Properties {
-		w.walkSchemaRef(sub)
-	}
-	w.walkSchemaRef(s.Items)
-	if s.AdditionalProperties.Schema != nil {
-		w.walkSchemaRef(s.AdditionalProperties.Schema)
-	}
-	for _, sub := range s.AllOf {
-		w.walkSchemaRef(sub)
-	}
-	for _, sub := range s.OneOf {
-		w.walkSchemaRef(sub)
-	}
-	for _, sub := range s.AnyOf {
-		w.walkSchemaRef(sub)
-	}
-	w.walkSchemaRef(s.Not)
-	for _, sub := range s.PatternProperties {
-		w.walkSchemaRef(sub)
-	}
+// rewrite is an openapi3.WalkSchemasFunc that rewrites one schema in place.
+// Order doesn't matter, the transformations are independent.
+func (r *rewriter) rewrite(_ string, sr *openapi3.SchemaRef) error {
+	r.rewriteNullable(sr.Value)
+	r.rewriteExclusiveBounds(sr.Value)
+	r.rewriteExample(sr.Value)
+	return nil
 }
 
 // rewriteNullable converts `nullable: true` into a type-array form.
@@ -255,7 +99,7 @@ func (w *walker) walkSchema(s *openapi3.Schema) {
 //   - Without a Type: drop nullable; the spec then accepts any type (no Type
 //     restriction), which subsumes null. This matches the OAI guide's silence
 //     on the "no type" edge case while keeping the rewrite lossless.
-func (w *walker) rewriteNullable(s *openapi3.Schema) {
+func (r *rewriter) rewriteNullable(s *openapi3.Schema) {
 	if !s.Nullable {
 		return
 	}
@@ -265,7 +109,7 @@ func (w *walker) rewriteNullable(s *openapi3.Schema) {
 		types.With(openapi3.TypeNull)
 		s.Type = &types
 	}
-	w.logf("nullable: true -> dropped (Types=%v)", s.Type)
+	r.logf("nullable: true -> dropped (Types=%v)", s.Type)
 	s.Nullable = false
 }
 
@@ -276,19 +120,19 @@ func (w *walker) rewriteNullable(s *openapi3.Schema) {
 //	exclusiveMinimum: false              ->  field dropped (default)
 //
 // Mirror logic for maximum.
-func (w *walker) rewriteExclusiveBounds(s *openapi3.Schema) {
+func (r *rewriter) rewriteExclusiveBounds(s *openapi3.Schema) {
 	// Lower bound.
 	if s.ExclusiveMin.Bool != nil {
 		if *s.ExclusiveMin.Bool && s.Min != nil {
 			v := *s.Min
 			s.ExclusiveMin = openapi3.ExclusiveBound{Value: &v}
 			s.Min = nil
-			w.logf("exclusiveMinimum: true + minimum: %v -> exclusiveMinimum: %v (numeric)", v, v)
+			r.logf("exclusiveMinimum: true + minimum: %v -> exclusiveMinimum: %v (numeric)", v, v)
 		} else {
 			// false, or true without paired minimum — either way, the
 			// boolean form has no meaning in 3.1. Drop it.
 			s.ExclusiveMin = openapi3.ExclusiveBound{}
-			w.logf("exclusiveMinimum: <bool> -> dropped")
+			r.logf("exclusiveMinimum: <bool> -> dropped")
 		}
 	}
 
@@ -298,10 +142,10 @@ func (w *walker) rewriteExclusiveBounds(s *openapi3.Schema) {
 			v := *s.Max
 			s.ExclusiveMax = openapi3.ExclusiveBound{Value: &v}
 			s.Max = nil
-			w.logf("exclusiveMaximum: true + maximum: %v -> exclusiveMaximum: %v (numeric)", v, v)
+			r.logf("exclusiveMaximum: true + maximum: %v -> exclusiveMaximum: %v (numeric)", v, v)
 		} else {
 			s.ExclusiveMax = openapi3.ExclusiveBound{}
-			w.logf("exclusiveMaximum: <bool> -> dropped")
+			r.logf("exclusiveMaximum: <bool> -> dropped")
 		}
 	}
 }
@@ -312,7 +156,7 @@ func (w *walker) rewriteExclusiveBounds(s *openapi3.Schema) {
 // Note: `example`/`examples` on Parameter and MediaType objects use a
 // different shape (a map of named Example refs in 3.0+ that did not change
 // for 3.1) and are not touched here.
-func (w *walker) rewriteExample(s *openapi3.Schema) {
+func (r *rewriter) rewriteExample(s *openapi3.Schema) {
 	if s.Example == nil {
 		return
 	}
@@ -321,5 +165,5 @@ func (w *walker) rewriteExample(s *openapi3.Schema) {
 	// extension); we keep both.
 	s.Examples = append(s.Examples, s.Example)
 	s.Example = nil
-	w.logf("example: <v> -> examples: [..., <v>]")
+	r.logf("example: <v> -> examples: [..., <v>]")
 }
