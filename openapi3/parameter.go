@@ -384,12 +384,13 @@ func (parameter *Parameter) Validate(ctx context.Context, opts ...ValidationOpti
 		}
 	}
 
+	// Mutually exclusive with a schema or with content alike.
+	if parameter.Example != nil && parameter.Examples != nil {
+		return newParameterExampleAndExamplesExclusive(parameter.Name, parameter.Origin)
+	}
 	if schema := parameter.Schema; schema != nil {
 		if err := schema.Validate(ctx); err != nil {
 			return &ParameterFieldValidationError{ParameterName: parameter.Name, Field: "schema", Cause: err}
-		}
-		if parameter.Example != nil && parameter.Examples != nil {
-			return newParameterExampleAndExamplesExclusive(parameter.Name, parameter.Origin)
 		}
 
 		if vo := getValidationOptions(ctx); !vo.examplesValidationDisabled {

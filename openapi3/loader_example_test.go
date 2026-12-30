@@ -1,6 +1,7 @@
 package openapi3_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -10,6 +11,41 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 )
+
+func ExampleLoader_ResolveRefsIn() {
+	// A cached JSON document stores references by name.
+	data := []byte(`{
+		"openapi": "3.0.3",
+		"info": {"title": "Pets", "version": "1"},
+		"paths": {},
+		"components": {
+			"schemas": {"Pet": {"type": "object"}},
+			"requestBodies": {
+				"CreatePet": {"content": {"application/json": {
+					"schema": {"$ref": "#/components/schemas/Pet"}
+				}}}
+			}
+		}
+	}`)
+
+	var doc openapi3.T
+	if err := json.Unmarshal(data, &doc); err != nil {
+		panic(err)
+	}
+	body := doc.Components.RequestBodies["CreatePet"].Value
+	schema := body.Content["application/json"].Schema
+	fmt.Println(schema.Ref, schema.Value == nil)
+
+	// All references are internal, so no base URL is needed.
+	if err := openapi3.NewLoader().ResolveRefsIn(&doc, nil); err != nil {
+		panic(err)
+	}
+	fmt.Println(schema.Value != nil && schema.Value == doc.Components.Schemas["Pet"].Value)
+
+	// Output:
+	// #/components/schemas/Pet true
+	// true
+}
 
 // ExampleLoader_JoinFunc demonstrates how to use JoinFunc to load a multi-file
 // OpenAPI spec from a virtual path scheme (e.g. git refs like "rev:file.yaml").

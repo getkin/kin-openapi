@@ -170,6 +170,13 @@ func ValidateResponse(ctx context.Context, input *ResponseValidationInput) error
 }
 
 func validateResponseHeader(headerName string, headerRef *openapi3.HeaderRef, input *ResponseValidationInput, opts []openapi3.SchemaValidationOption) error {
+	if headerRef == nil || headerRef.Value == nil {
+		return &ResponseError{
+			Input:  input,
+			Reason: fmt.Sprintf("response header %q has not been resolved", headerName),
+		}
+	}
+
 	var err error
 	var decodedValue any
 	var found bool

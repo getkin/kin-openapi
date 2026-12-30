@@ -686,6 +686,35 @@ func TestExportComponentSchemasForTimeProp(t *testing.T) {
 	}, "Expected no schema for time.Time property but got one: %s", schema)
 }
 
+func TestExportComponentSchemasResolved(t *testing.T) {
+	t.Parallel()
+
+	type Node struct {
+		Children []*Node `json:"children"`
+	}
+	type Wrapper struct {
+		Root  Node  `json:"root"`
+		Other *Node `json:"other"`
+	}
+
+	schemas := make(openapi3.Schemas)
+	ref, err := openapi3gen.NewSchemaRefForValue(&Wrapper{}, schemas,
+		openapi3gen.CreateComponentSchemas(openapi3gen.ExportComponentSchemasOptions{ExportComponentSchemas: true}),
+	)
+	require.NoError(t, err)
+	require.NoError(t, ref.Validate(t.Context()))
+
+	require.Contains(t, schemas, "Node")
+	node := schemas["Node"].Value
+	require.Same(t, node, ref.Value.Properties["root"].Value)
+	require.Same(t, node, ref.Value.Properties["other"].Value)
+	require.Same(t, node, node.Properties["children"].Value.Items.Value)
+
+	data, err := json.Marshal(ref.Value.Properties["root"])
+	require.NoError(t, err)
+	require.JSONEq(t, `{"$ref":"#/components/schemas/Node"}`, string(data))
+}
+
 // TestExportComponentSchemasNoNullableOnBody verifies that a struct reached
 // via *T (e.g. as the Data field of `Response[*Channel]`) does not pollute
 // its exported component definition with `nullable: true`. The component
@@ -1062,4 +1091,70 @@ func TestCyclicRefLikeTypes(t *testing.T) {
 			require.ErrorAs(t, err, &cycleErr)
 		})
 	}
+}
+
+// Only a struct can be handled like openapi3.SchemaRef: other kinds have no Ref and Value fields to look up.
+func TestNonStructTypesWithRefSuffix(t *testing.T) {
+	t.Parallel()
+
+	type stringRef string
+	type intRef int
+	type boolRef bool
+	type floatRef float64
+	type sliceRef []string
+	type arrayRef [2]int
+	type mapRef map[string]string
+	type interfaceRef interface{ Method() }
+
+	stringSchema := &openapi3.SchemaRef{Value: openapi3.NewStringSchema()}
+
+	for _, tc := range []struct {
+		name     string
+		typ      reflect.Type
+		expected *openapi3.Schema
+	}{
+		{"string", reflect.TypeFor[stringRef](), openapi3.NewStringSchema()},
+		{"int", reflect.TypeFor[intRef](), openapi3.NewIntegerSchema()},
+		{"bool", reflect.TypeFor[boolRef](), openapi3.NewBoolSchema()},
+		{"float", reflect.TypeFor[floatRef](), &openapi3.Schema{Type: &openapi3.Types{"number"}, Format: "double"}},
+		{"slice", reflect.TypeFor[sliceRef](), &openapi3.Schema{Type: &openapi3.Types{"array"}, Items: stringSchema}},
+		{"array", reflect.TypeFor[arrayRef](), &openapi3.Schema{}},
+		{"map", reflect.TypeFor[mapRef](), &openapi3.Schema{
+			Type:                 &openapi3.Types{"object"},
+			AdditionalProperties: openapi3.AdditionalProperties{Schema: stringSchema},
+		}},
+		{"interface", reflect.TypeFor[interfaceRef](), &openapi3.Schema{}},
+		{"slice of strings", reflect.TypeFor[[]stringRef](), &openapi3.Schema{Type: &openapi3.Types{"array"}, Items: stringSchema}},
+		{"struct field", reflect.TypeFor[struct {
+			User *stringRef `json:"user"`
+		}](), &openapi3.Schema{
+			Type: &openapi3.Types{"object"},
+			Properties: openapi3.Schemas{
+				"user": {Value: &openapi3.Schema{Type: &openapi3.Types{"string"}, Nullable: true}},
+			},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			schemaRef, err := openapi3gen.NewSchemaRefForValue(reflect.New(tc.typ).Interface(), nil)
+			require.NoError(t, err)
+			require.Equal(t, tc.expected, schemaRef.Value)
+		})
+	}
+}
+
+func TestYAMLTagOptions(t *testing.T) {
+	type Config struct {
+		Host    string `yaml:"host,omitempty"`
+		Port    int    `yaml:",omitempty"`
+		Timeout int    `yaml:"timeout"`
+	}
+
+	schemaRef, err := openapi3gen.NewSchemaRefForValue(&Config{}, nil, openapi3gen.UseAllExportedFields())
+	require.NoError(t, err)
+	require.Len(t, schemaRef.Value.Properties, 3)
+	require.Contains(t, schemaRef.Value.Properties, "host")
+	require.Contains(t, schemaRef.Value.Properties, "Port")
+	require.Contains(t, schemaRef.Value.Properties, "timeout")
 }
