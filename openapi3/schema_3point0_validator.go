@@ -927,6 +927,12 @@ func (schema *Schema) visitJSONObject(settings *schemaValidationSettings, value 
 	if settings.asreq || settings.asrep {
 		for _, propName := range componentNames(schema.Properties) {
 			propSchema := schema.Properties[propName]
+			if propSchema == nil {
+				continue
+			}
+			if propSchema.Value == nil {
+				return newUnresolvedRef(propSchema.Ref, propSchema.Origin)
+			}
 			reqRO := settings.asreq && propSchema.Value.ReadOnly && !settings.readOnlyValidationDisabled
 			repWO := settings.asrep && propSchema.Value.WriteOnly && !settings.writeOnlyValidationDisabled
 
@@ -1054,12 +1060,6 @@ func (schema *Schema) visitJSONObject(settings *schemaValidationSettings, value 
 	// "required"
 	for _, k := range schema.Required {
 		if _, ok := value[k]; !ok {
-			if s := schema.Properties[k]; s != nil && s.Value.ReadOnly && settings.asreq {
-				continue
-			}
-			if s := schema.Properties[k]; s != nil && s.Value.WriteOnly && settings.asrep {
-				continue
-			}
 			if schema.readOnlyOrWriteOnlyInAllOf(settings, k) {
 				continue
 			}
