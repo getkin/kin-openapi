@@ -6,26 +6,36 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v4"
+	"go.yaml.in/yaml/v4/plugin/nodeend"
 
 	"github.com/getkin/kin-openapi/internal/nodeindex"
 )
 
-func parse(t *testing.T, src string) *yaml.Node {
+// parse returns the node tree of src and the ends the parser reported for it.
+func parse(t *testing.T, src string) (*yaml.Node, *nodeend.Plugin) {
 	t.Helper()
 
 	var root yaml.Node
-	require.NoError(t, yaml.Unmarshal([]byte(src), &root))
-	return &root
+	ends := nodeend.New()
+	require.NoError(t, yaml.Load([]byte(src), &root, yaml.WithPlugin(ends)))
+	return &root, ends
 }
 
-// The end of a block is the last line of its deepest descendant, grown over
-// the lines of a block scalar, which carry no node of their own.
+// index returns the node tree of src with its index.
+func index(t *testing.T, src string) (*yaml.Node, *nodeindex.Index) {
+	t.Helper()
+
+	root, ends := parse(t, src)
+	return root, nodeindex.New(root, ends)
+}
+
+// A block ends where its last descendant does, and a block scalar at the end
+// of its last line.
 func TestEndOf(t *testing.T) {
 	t.Parallel()
 
 	const src = "a:\n  b: 1\n  c: |\n    text\n    more\nd: 2\n"
-	root := parse(t, src)
-	ix := nodeindex.New(root, []byte(src))
+	root, ix := index(t, src)
 
 	mapping := root.Content[0]
 	aValue := mapping.Content[1]
@@ -33,8 +43,23 @@ func TestEndOf(t *testing.T) {
 	require.Equal(t, 5, line, lastLineOfTheBlockScalar)
 	require.Equal(t, 9, column, pastTheLastCharacter)
 
-	line, _ = ix.EndOf(mapping.Content[3])
+	line, column = ix.EndOf(mapping.Content[3])
 	require.Equal(t, 6, line)
+	require.Equal(t, 5, column, pastTheLastCharacter)
+
+	line, _ = ix.EndOf(root)
+	require.Equal(t, 6, line, "a document ends where its content does")
+}
+
+// A value the document never wrote has no extent.
+func TestEndOfImplicitNull(t *testing.T) {
+	t.Parallel()
+
+	root, ix := index(t, "a:\nb: 1\n")
+
+	line, column := ix.EndOf(root.Content[0].Content[1])
+	require.Zero(t, line)
+	require.Zero(t, column)
 }
 
 const (
@@ -49,14 +74,13 @@ func TestHas(t *testing.T) {
 	t.Parallel()
 
 	const src = "a: 1\n"
-	ix := nodeindex.New(parse(t, src), []byte(src))
+	_, ix := index(t, src)
 
-	foreign := parse(t, src)
+	foreign, _ := parse(t, src)
 	require.False(t, ix.Has(foreign.Content[0]), aTreeThisIndexNeverSaw)
 	require.False(t, ix.Has(nil))
 
-	root := parse(t, src)
-	own := nodeindex.New(root, []byte(src))
+	root, own := index(t, src)
 	require.True(t, own.Has(root.Content[0]))
 }
 
@@ -65,8 +89,7 @@ func TestAnchorKey(t *testing.T) {
 	t.Parallel()
 
 	const src = "base: &anchor\n  x: 1\nuse: *anchor\n"
-	root := parse(t, src)
-	ix := nodeindex.New(root, []byte(src))
+	root, ix := index(t, src)
 
 	mapping := root.Content[0]
 	anchored := mapping.Content[1]
@@ -84,11 +107,12 @@ func TestNilIndex(t *testing.T) {
 	t.Parallel()
 
 	var ix *nodeindex.Index
-	line, column := ix.EndOf(parse(t, "a: 1\n"))
+	root, _ := parse(t, "a: 1\n")
+	line, column := ix.EndOf(root)
 	require.Zero(t, line)
 	require.Zero(t, column)
-	require.False(t, ix.Has(parse(t, "a: 1\n")))
-	_, ok := ix.AnchorKey(parse(t, "a: 1\n"))
+	require.False(t, ix.Has(root))
+	_, ok := ix.AnchorKey(root)
 	require.False(t, ok)
 	require.Nil(t, nodeindex.New(nil, nil))
 }
@@ -107,8 +131,7 @@ func TestEndOfWithEitherLineEnding(t *testing.T) {
 		t.Run(ending, func(t *testing.T) {
 			t.Parallel()
 
-			root := parse(t, text)
-			ix := nodeindex.New(root, []byte(text))
+			root, ix := index(t, text)
 
 			line, column := ix.EndOf(root.Content[0].Content[1])
 			require.Equal(t, 5, line, lastLineOfTheBlockScalar)
