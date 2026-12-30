@@ -270,6 +270,18 @@ func decodeStyledParameter(param *openapi3.Parameter, input *RequestValidationIn
 
 var errCircularSchema = errors.New("circular schema reference detected while decoding")
 
+// decodedObject reports a value that a subschema actually decoded.
+// An object schema copies only the properties it knows, so a query that
+// matches none of them still decodes to an empty map. That map must not
+// count: it would replace a subschema that did match.
+func decodedObject(value any) bool {
+	if value == nil {
+		return false
+	}
+	object, ok := value.(map[string]any)
+	return !ok || len(object) > 0
+}
+
 func decodeValue(dec valueDecoder, param string, sm *openapi3.SerializationMethod, schema *openapi3.SchemaRef, required bool) (any, bool, error) {
 	return decodeValueGuarded(dec, param, sm, schema, required, nil)
 }
@@ -303,7 +315,7 @@ func decodeValueGuarded(dec valueDecoder, param string, sm *openapi3.Serializati
 		for _, sr := range schema.Value.AnyOf {
 			value, f, _ := decodeValueGuarded(dec, param, sm, sr, required, seen)
 			found = found || f
-			if value != nil {
+			if decodedObject(value) {
 				return value, found, nil
 			}
 		}
@@ -319,7 +331,7 @@ func decodeValueGuarded(dec valueDecoder, param string, sm *openapi3.Serializati
 		for _, sr := range schema.Value.OneOf {
 			v, f, _ := decodeValueGuarded(dec, param, sm, sr, required, seen)
 			found = found || f
-			if v != nil {
+			if decodedObject(v) {
 				value = v
 				isMatched++
 			}
