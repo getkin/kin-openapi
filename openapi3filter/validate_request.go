@@ -157,8 +157,34 @@ func populateDefaultQueryParameters(q url.Values, parameterName string, value an
 			}
 			q.Add(parameterName, joinValues(t, sep))
 		}
+	case map[string]any:
+		if sm.Style == openapi3.SerializationDeepObject {
+			// deepObject serializes an object as bracketed keys, so a default
+			// object must not be written as Go's fmt.Sprint map syntax.
+			appendDeepObjectQueryValues(q, parameterName, t)
+			return
+		}
+		q.Add(parameterName, fmt.Sprint(value))
 	default:
 		q.Add(parameterName, fmt.Sprint(value))
+	}
+}
+
+// appendDeepObjectQueryValues writes value under bracketed keys rooted at
+// prefix, as required by the query serialization style deepObject, e.g.
+// filter[status]=open.
+func appendDeepObjectQueryValues(q url.Values, prefix string, value any) {
+	switch t := value.(type) {
+	case map[string]any:
+		for key, item := range t {
+			appendDeepObjectQueryValues(q, prefix+"["+key+"]", item)
+		}
+	case []any:
+		for i, item := range t {
+			appendDeepObjectQueryValues(q, fmt.Sprintf("%s[%d]", prefix, i), item)
+		}
+	default:
+		q.Add(prefix, fmt.Sprint(t))
 	}
 }
 
@@ -229,7 +255,9 @@ func ValidateParameter(ctx context.Context, input *RequestValidationInput, param
 	}
 
 	// Set the default only when the parameter is not sent, or sent empty with allowEmptyValue: true
-	if !options.SkipSettingDefaults && value == nil && (!found || parameter.AllowEmptyValue) && schema != nil {
+	// A decoder may return a typed nil (e.g. a nil map for an absent deepObject),
+	// which is not equal to nil once boxed in an any.
+	if !options.SkipSettingDefaults && isNilValue(value) && (!found || parameter.AllowEmptyValue) && schema != nil {
 		value = schema.Default
 		for _, subSchema := range schema.AllOf {
 			if subSchema.Value.Default != nil {
