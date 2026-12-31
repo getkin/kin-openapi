@@ -120,10 +120,10 @@ func (responses *Responses) Map() map[string]*Response {
 
 // MarshalJSON returns the JSON encoding of Responses.
 func (responses Responses) MarshalJSON() ([]byte, error) {
-	return mapWithExtensions[Response](responses).MarshalJSON()
+	return mapWithExtensions[*Response](responses).MarshalJSON()
 }
 
 // UnmarshalJSON sets Responses to a copy of data.
 func (responses *Responses) UnmarshalJSON(data []byte) error {
-	return (*mapWithExtensions[Response])(responses).unmarshalJSON(data, "response")
+	return (*mapWithExtensions[*Response])(responses).unmarshalJSON(data, "response")
 }

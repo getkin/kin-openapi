@@ -11,6 +11,8 @@ type SecurityRequirements []map[string][]string
 
 type SecurityScheme struct {
 	Extensions map[string]any `json:"-" yaml:"-"`
+	// ScopesExtensions holds the x- fields of the Scopes Object, alongside its scopes.
+	ScopesExtensions map[string]any `json:"-" yaml:"-"`
 
 	Ref string `json:"$ref,omitempty,case:strict" yaml:"$ref,omitempty"`
 
@@ -54,8 +56,10 @@ func (securityScheme SecurityScheme) MarshalJSON() ([]byte, error) {
 	if x := securityScheme.TokenURL; x != "" {
 		m["tokenUrl"] = x
 	}
-	if x := securityScheme.Scopes; len(x) != 0 {
-		m["scopes"] = x
+	if len(securityScheme.ScopesExtensions) != 0 {
+		m["scopes"] = mapWithExtensions[string]{m: securityScheme.Scopes, Extensions: securityScheme.ScopesExtensions}
+	} else if len(securityScheme.Scopes) != 0 {
+		m["scopes"] = securityScheme.Scopes
 	}
 	if x := securityScheme.Tags; len(x) != 0 {
 		m["tags"] = x
@@ -65,10 +69,19 @@ func (securityScheme SecurityScheme) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON sets SecurityScheme to a copy of data.
 func (securityScheme *SecurityScheme) UnmarshalJSON(data []byte) error {
-	type SecuritySchemeBis SecurityScheme
-	var x SecuritySchemeBis
-	if err := unmarshalJSON(data, &x); err != nil {
+	type Fields SecurityScheme
+	type SecuritySchemeBis struct {
+		*Fields
+		Scopes *scopesObject `json:"scopes,case:strict" yaml:"scopes"`
+	}
+	var x Fields
+	wire := SecuritySchemeBis{Fields: &x}
+	if err := unmarshalJSON(data, &wire); err != nil {
 		return unmarshalError(err)
+	}
+	if wire.Scopes != nil {
+		x.Scopes = wire.Scopes.m
+		x.ScopesExtensions = wire.Scopes.Extensions
 	}
 	if err := unmarshalJSON(data, &x.Extensions); err != nil {
 		return unmarshalError(err)

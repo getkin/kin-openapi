@@ -50,3 +50,50 @@ func TestPathsExtensionNames(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, v3.Paths)
 }
+
+func TestScopesExtensions(t *testing.T) {
+	t.Parallel()
+	for _, flow := range []string{
+		`"flow":"implicit","authorizationUrl":"https://example.com/authorize"`,
+		`"flow":"accessCode","authorizationUrl":"https://example.com/authorize","tokenUrl":"https://example.com/token"`,
+		`"flow":"password","tokenUrl":"https://example.com/token"`,
+		`"flow":"application","tokenUrl":"https://example.com/token"`,
+	} {
+		for _, scopes := range []string{`{"x-config":{"a":true}}`, `{"read":"Read orders","x-config":{"a":true}}`} {
+			input := `{"type":"oauth2",` + flow + `,"x-config":"scheme","scopes":` + scopes + `}`
+			var v2 openapi2.SecurityScheme
+			require.NoError(t, json.Unmarshal([]byte(input), &v2))
+
+			v3, err := openapi2conv.ToV3SecurityScheme(&v2)
+			require.NoError(t, err)
+			require.NoError(t, v3.Validate(t.Context()))
+			require.Equal(t, map[string]any{"x-config": "scheme"}, v3.Value.Extensions)
+
+			back, err := openapi2conv.FromV3SecurityScheme(v3)
+			require.NoError(t, err)
+			out, err := json.Marshal(back)
+			require.NoError(t, err)
+			require.JSONEq(t, input, string(out))
+		}
+	}
+}
+
+func TestScopesExtensionNames(t *testing.T) {
+	t.Parallel()
+	v2 := openapi2.SecurityScheme{
+		Type:             "oauth2",
+		Flow:             "password",
+		ScopesExtensions: map[string]any{"x-ok": true, "X-other": true},
+	}
+	v3, err := openapi2conv.ToV3SecurityScheme(&v2)
+	require.NoError(t, err)
+	flow := v3.Value.Flows.Password
+	require.Equal(t, map[string]any{"x-ok": true}, flow.Extensions)
+	require.Contains(t, v2.ScopesExtensions, "X-other")
+
+	flow.Extensions["other"] = true
+	back, err := openapi2conv.FromV3SecurityScheme(v3)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"x-ok": true}, back.ScopesExtensions)
+	require.Contains(t, flow.Extensions, "other")
+}

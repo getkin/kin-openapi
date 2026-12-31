@@ -280,6 +280,8 @@ type SecurityRequirements []map[string][]string
 
 type SecurityScheme struct {
 	Extensions map[string]any `json:"-" yaml:"-"`
+	// ScopesExtensions holds the x- fields of the Scopes Object, alongside its scopes.
+	ScopesExtensions map[string]any `json:"-" yaml:"-"`
 
 	Ref string `json:"$ref,omitempty,case:strict" yaml:"$ref,omitempty"`
 
