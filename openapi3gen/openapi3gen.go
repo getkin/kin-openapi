@@ -149,7 +149,7 @@ func (g *Generator) trackSchemaRef(ref *openapi3.SchemaRef) {
 
 func (g *Generator) GenerateSchemaRef(t reflect.Type) (*openapi3.SchemaRef, error) {
 	//check generatorOpt consistency here
-	return g.generateSchemaRefFor(nil, t, "_root", "")
+	return g.generateSchemaRefFor(nil, t, "_root", "", false)
 }
 
 // NewSchemaRefForValue uses reflection on the given value to produce a SchemaRef, and updates a supplied map with any dependent component schemas if they lead to cycles
@@ -188,12 +188,14 @@ func (g *Generator) NewSchemaRefForValue(value any, schemas openapi3.Schemas) (*
 	return ref, nil
 }
 
-func (g *Generator) generateSchemaRefFor(parents []*theTypeInfo, t reflect.Type, name string, tag reflect.StructTag) (*openapi3.SchemaRef, error) {
-	if ref := g.Types[t]; ref != nil && g.opts.schemaCustomizer == nil {
+func (g *Generator) generateSchemaRefFor(parents []*theTypeInfo, t reflect.Type, name string, tag reflect.StructTag, quotedNumber bool) (*openapi3.SchemaRef, error) {
+	// The type cache describes unquoted values. A ,string field must neither
+	// reuse nor replace the numeric schema for json.Number.
+	if ref := g.Types[t]; ref != nil && !quotedNumber && g.opts.schemaCustomizer == nil {
 		g.trackSchemaRef(ref)
 		return ref, nil
 	}
-	ref, err := g.generateWithoutSaving(parents, t, name, tag)
+	ref, err := g.generateWithoutSaving(parents, t, name, tag, quotedNumber)
 	if _, ok := err.(*ExcludeSchemaSentinel); ok {
 		// This schema should not be included in the final output
 		return nil, nil
@@ -202,7 +204,9 @@ func (g *Generator) generateSchemaRefFor(parents []*theTypeInfo, t reflect.Type,
 		return nil, err
 	}
 	if ref != nil {
-		g.Types[t] = ref
+		if !quotedNumber {
+			g.Types[t] = ref
+		}
 		g.trackSchemaRef(ref)
 	}
 	return ref, nil
@@ -221,7 +225,7 @@ func getStructField(t reflect.Type, fieldInfo theFieldInfo) reflect.StructField 
 	return ff
 }
 
-func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type, name string, tag reflect.StructTag) (*openapi3.SchemaRef, error) {
+func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type, name string, tag reflect.StructTag, quotedNumber bool) (*openapi3.SchemaRef, error) {
 	typeInfo := getTypeInfo(t)
 	if slices.Contains(parents, typeInfo) {
 		return nil, &CycleError{}
@@ -242,7 +246,7 @@ func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type
 		_, a := t.FieldByName("Ref")
 		v, b := t.FieldByName("Value")
 		if a && b {
-			vs, err := g.generateSchemaRefFor(parents, v.Type, name, tag)
+			vs, err := g.generateSchemaRefFor(parents, v.Type, name, tag, false)
 			if err != nil {
 				if _, ok := err.(*CycleError); ok && !g.opts.throwErrorOnCycle {
 					vs = g.generateCycleSchemaRef(v.Type, &openapi3.Schema{})
@@ -318,7 +322,11 @@ func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type
 		schema.Format = "double"
 
 	case reflect.String:
-		schema.Type = &openapi3.Types{"string"}
+		if t == jsonNumberType && !quotedNumber {
+			schema.Type = &openapi3.Types{"number"}
+		} else {
+			schema.Type = &openapi3.Types{"string"}
+		}
 
 	case reflect.Slice:
 		if t.Elem().Kind() == reflect.Uint8 {
@@ -328,7 +336,7 @@ func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type
 			}
 		} else {
 			schema.Type = &openapi3.Types{"array"}
-			items, err := g.generateSchemaRefFor(parents, t.Elem(), name, tag)
+			items, err := g.generateSchemaRefFor(parents, t.Elem(), name, tag, false)
 			if err != nil {
 				if _, ok := err.(*CycleError); ok && !g.opts.throwErrorOnCycle {
 					items = g.generateCycleSchemaRef(t.Elem(), schema)
@@ -344,7 +352,7 @@ func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type
 
 	case reflect.Map:
 		schema.Type = &openapi3.Types{"object"}
-		additionalProperties, err := g.generateSchemaRefFor(parents, t.Elem(), name, tag)
+		additionalProperties, err := g.generateSchemaRefFor(parents, t.Elem(), name, tag, false)
 		if err != nil {
 			if _, ok := err.(*CycleError); ok && !g.opts.throwErrorOnCycle {
 				additionalProperties = g.generateCycleSchemaRef(t.Elem(), schema)
@@ -395,7 +403,8 @@ func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type
 					}
 				}
 
-				ref, err := g.generateSchemaRefFor(parents, fType, fieldName, ff.Tag)
+				quotedNumber := fieldInfo.JSONString && (fType == jsonNumberType || fType == reflect.TypeFor[*json.Number]())
+				ref, err := g.generateSchemaRefFor(parents, fType, fieldName, ff.Tag, quotedNumber)
 				if err != nil {
 					if _, ok := err.(*CycleError); ok && !g.opts.throwErrorOnCycle {
 						ref = g.generateCycleSchemaRef(fType, schema)
@@ -519,6 +528,7 @@ var RefSchemaRef = openapi3.NewSchemaRef("Ref",
 var (
 	timeType       = reflect.TypeFor[time.Time]()
 	rawMessageType = reflect.TypeFor[json.RawMessage]()
+	jsonNumberType = reflect.TypeFor[json.Number]()
 
 	zeroInt   = float64(0)
 	maxInt8   = float64(math.MaxInt8)

@@ -659,6 +659,42 @@ func ExampleSetSchemar() {
 	// }
 }
 
+func TestJSONNumber(t *testing.T) {
+	t.Parallel()
+
+	type Label string
+	type Reading struct {
+		Display  json.Number   `json:"display,string"`
+		Value    json.Number   `json:"value"`
+		Previous *json.Number  `json:"previous"`
+		Quoted   *json.Number  `json:"quoted,string"`
+		History  []json.Number `json:"history"`
+		Label    Label         `json:"label"`
+	}
+	n := json.Number("12.5")
+	reading := Reading{
+		Display: n, Value: n, Previous: &n, Quoted: &n,
+		History: []json.Number{"0", "1e5"}, Label: "sample",
+	}
+	ref, err := openapi3gen.NewSchemaRefForValue(reading, nil)
+	require.NoError(t, err)
+	require.NoError(t, ref.Validate(t.Context()))
+
+	data, err := json.Marshal(reading)
+	require.NoError(t, err)
+	var decoded any
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	assert.NoError(t, ref.Value.VisitJSON(decoded))
+
+	props := ref.Value.Properties
+	assert.Equal(t, &openapi3.Types{"number"}, props["value"].Value.Type)
+	assert.Empty(t, props["value"].Value.Format)
+	assert.True(t, props["previous"].Value.Nullable)
+	assert.True(t, props["quoted"].Value.Nullable)
+	assert.Error(t, props["value"].Value.VisitJSON("12.5"))
+	assert.Error(t, props["display"].Value.VisitJSON(12.5))
+}
+
 func TestExportComponentSchemasForTimeProp(t *testing.T) {
 	t.Parallel()
 
