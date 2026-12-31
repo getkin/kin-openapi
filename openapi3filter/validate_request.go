@@ -24,6 +24,17 @@ var ErrInvalidRequired = errors.New("value is required but missing")
 // ErrInvalidEmptyValue is returned when a value of a parameter or request body is empty while it's not allowed.
 var ErrInvalidEmptyValue = errors.New("empty value is not allowed")
 
+// unresolvedParameterError reports a parameter ref whose Value was never
+// resolved, as a document built or amended in code may hold, the way
+// ValidateResponse reports an unresolved Response Object.
+func unresolvedParameterError(input *RequestValidationInput, parameterRef *openapi3.ParameterRef) error {
+	reason := "parameter has not been resolved"
+	if parameterRef != nil && parameterRef.Ref != "" {
+		reason = fmt.Sprintf("parameter %q has not been resolved", parameterRef.Ref)
+	}
+	return &RequestError{Input: input, Reason: reason}
+}
+
 // ValidateRequest is used to validate the given input according to previous
 // loaded OpenAPIv3 spec. If the input does not match the OpenAPIv3 spec, a
 // non-nil error will be returned.
@@ -60,6 +71,14 @@ func ValidateRequest(ctx context.Context, input *RequestValidationInput) error {
 
 	// For each parameter of the PathItem
 	for _, parameterRef := range pathItemParameters {
+		if parameterRef == nil || parameterRef.Value == nil {
+			err := unresolvedParameterError(input, parameterRef)
+			if !options.MultiError {
+				return err
+			}
+			me = append(me, err)
+			continue
+		}
 		parameter := parameterRef.Value
 		if operationParameters != nil {
 			if override := operationParameters.GetByInAndName(parameter.In, parameter.Name); override != nil {
@@ -79,11 +98,19 @@ func ValidateRequest(ctx context.Context, input *RequestValidationInput) error {
 	}
 
 	// For each parameter of the Operation
-	for _, parameter := range operationParameters {
-		if options.ExcludeRequestQueryParams && parameter.Value.In == openapi3.ParameterInQuery {
+	for _, parameterRef := range operationParameters {
+		if parameterRef == nil || parameterRef.Value == nil {
+			err := unresolvedParameterError(input, parameterRef)
+			if !options.MultiError {
+				return err
+			}
+			me = append(me, err)
 			continue
 		}
-		if err := ValidateParameter(ctx, input, parameter.Value); err != nil {
+		if options.ExcludeRequestQueryParams && parameterRef.Value.In == openapi3.ParameterInQuery {
+			continue
+		}
+		if err := ValidateParameter(ctx, input, parameterRef.Value); err != nil {
 			if !options.MultiError {
 				return err
 			}
@@ -195,6 +222,9 @@ func isIgnoredHeaderParameter(parameter *openapi3.Parameter) bool {
 // A header parameter named "Accept", "Content-Type" or "Authorization" is
 // ignored, as the specification requires.
 func ValidateParameter(ctx context.Context, input *RequestValidationInput, parameter *openapi3.Parameter) error {
+	if parameter == nil {
+		return &RequestError{Input: input, Reason: "parameter has not been resolved"}
+	}
 	if isIgnoredHeaderParameter(parameter) {
 		return nil
 	}
@@ -311,6 +341,9 @@ const prefixInvalidCT = "header Content-Type has unexpected value"
 // The function returns RequestError with ErrInvalidRequired cause when a value is required but not defined.
 // The function returns RequestError with a openapi3.SchemaError cause when a value is invalid by JSON schema.
 func ValidateRequestBody(ctx context.Context, input *RequestValidationInput, requestBody *openapi3.RequestBody) error {
+	if requestBody == nil {
+		return &RequestError{Input: input, Reason: "request body has not been resolved"}
+	}
 	var (
 		req  = input.Request
 		data []byte

@@ -41,6 +41,9 @@ func NewParameters() Parameters {
 
 func (parameters Parameters) GetByInAndName(in string, name string) *Parameter {
 	for _, item := range parameters {
+		if item == nil {
+			continue
+		}
 		if v := item.Value; v != nil {
 			if v.Name == name && v.In == in {
 				return v
