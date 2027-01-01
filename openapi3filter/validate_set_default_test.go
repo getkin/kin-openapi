@@ -169,9 +169,20 @@ func TestValidatingRequestParameterAndSetDefault(t *testing.T) {
 
 func TestValidateRequestBodyAndSetDefault(t *testing.T) {
 	t.Parallel()
+	for _, version := range []string{"3.0.3", "3.1.0"} {
+		t.Run(version, func(t *testing.T) {
+			testValidateRequestBodyAndSetDefault(t, version)
+		})
+	}
+}
 
-	const spec = `{
-  "openapi": "3.0.3",
+func testValidateRequestBodyAndSetDefault(t *testing.T, version string) {
+	nullableArray := `"type": "array", "nullable": true`
+	if version != "3.0.3" {
+		nullableArray = `"type": ["array", "null"]`
+	}
+	spec := `{
+  "openapi": "` + version + `",
   "info": {
     "version": "1.0.0",
     "title": "title",
@@ -229,8 +240,7 @@ func TestValidateRequestBodyAndSetDefault(t *testing.T) {
                     }
                   },
                   "filters": {
-                    "type": "array",
-                    "nullable": true,
+                    ` + nullableArray + `,
                     "items": {
                       "type": "object",
                       "properties": {
