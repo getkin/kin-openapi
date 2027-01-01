@@ -34,8 +34,6 @@ import (
 // OpenAPI version. Legacy nullable: true and boolean exclusiveMinimum or
 // exclusiveMaximum are rejected, but other OpenAPI 3.0 schemas may export
 // with different semantics (including active $ref siblings).
-// The Schema representation does not distinguish an absent const from an
-// explicitly null const; this export cannot recover information it has lost.
 // This method is not a complete schema validator.
 //
 // This is a JSON Schema export, not an MCP inputSchema adapter. If a consumer

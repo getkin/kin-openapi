@@ -703,6 +703,83 @@ func TestSchemaRefToJSONSchemaLegalSiblingLiteralValues(t *testing.T) {
 	}
 }
 
+func TestSchemaRefToJSONSchemaPlainConstNull(t *testing.T) {
+	t.Parallel()
+	const spec = `openapi: 3.1.0
+info:
+  title: Const Null
+  version: "1"
+paths: {}
+components:
+  schemas:
+    NullOnly:
+      const: null
+    NotNull:
+      not:
+        const: null
+    RefNullOnly:
+      $ref: '#/components/schemas/NullOnly'
+    EnumNull:
+      enum: [null]
+    ConstFalse:
+      const: false
+    NoConst:
+      type: string
+`
+	loader := openapi3.NewLoader()
+	doc, err := loader.LoadFromData([]byte(spec))
+	require.NoError(t, err)
+	schemas := doc.Components.Schemas
+
+	nullData, err := schemas["NullOnly"].ToJSONSchema(schemas)
+	require.NoError(t, err)
+	var nullObj map[string]any
+	require.NoError(t, json.Unmarshal(nullData, &nullObj))
+	require.Contains(t, nullObj, "const")
+	require.Nil(t, nullObj["const"])
+	nullCompiled := compileExport(t, nullData)
+	require.NoError(t, nullCompiled.Validate(nil))
+	require.Error(t, nullCompiled.Validate("s"))
+	require.Error(t, nullCompiled.Validate(false))
+
+	notNullData, err := schemas["NotNull"].ToJSONSchema(schemas)
+	require.NoError(t, err)
+	var notNullObj map[string]any
+	require.NoError(t, json.Unmarshal(notNullData, &notNullObj))
+	notSub, ok := notNullObj["not"].(map[string]any)
+	require.True(t, ok)
+	require.Contains(t, notSub, "const")
+	require.Nil(t, notSub["const"])
+	notNullCompiled := compileExport(t, notNullData)
+	require.NoError(t, notNullCompiled.Validate("s"))
+	require.Error(t, notNullCompiled.Validate(nil))
+
+	refNullData, err := schemas["RefNullOnly"].ToJSONSchema(schemas)
+	require.NoError(t, err)
+	refNullCompiled := compileExport(t, refNullData)
+	require.NoError(t, refNullCompiled.Validate(nil))
+	require.Error(t, refNullCompiled.Validate("s"))
+
+	enumNullData, err := schemas["EnumNull"].ToJSONSchema(schemas)
+	require.NoError(t, err)
+	enumNullCompiled := compileExport(t, enumNullData)
+	require.NoError(t, enumNullCompiled.Validate(nil))
+	require.Error(t, enumNullCompiled.Validate("s"))
+
+	constFalseData, err := schemas["ConstFalse"].ToJSONSchema(schemas)
+	require.NoError(t, err)
+	constFalseCompiled := compileExport(t, constFalseData)
+	require.NoError(t, constFalseCompiled.Validate(false))
+	require.Error(t, constFalseCompiled.Validate("s"))
+	require.Error(t, constFalseCompiled.Validate(nil))
+
+	noConstData, err := schemas["NoConst"].ToJSONSchema(schemas)
+	require.NoError(t, err)
+	var noConstObj map[string]any
+	require.NoError(t, json.Unmarshal(noConstData, &noConstObj))
+	require.NotContains(t, noConstObj, "const")
+}
+
 func TestSchemaRefToJSONSchemaNonStringReferenceKeyword(t *testing.T) {
 	t.Parallel()
 	for _, value := range []any{123, nil, true, map[string]any{}, []any{}} {
