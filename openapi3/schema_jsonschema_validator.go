@@ -43,16 +43,22 @@ func newJSONSchemaValidator(schema *Schema, settings *schemaValidationSettings) 
 		return nil, fmt.Errorf("failed to prepare schema references: %w", err)
 	}
 
+	draft, err := compiledSchemaDraft(schema)
+	if err != nil {
+		return nil, err
+	}
+	injectCompilationDialects(schema, schemaDocument, defs)
+
 	// Create compiler
 	compiler := jsonschema.NewCompiler()
-	compiler.DefaultDraft(jsonschema.Draft2020)
+	compiler.DefaultDraft(draft)
 	compiler.UseLoader(oasDialectLoader{})
 
 	// Keep enforcing the formats the built-in validator enforces
 	registerFormatValidators(compiler, schemaMap, settings)
 
 	// Add the schema
-	schemaURL := "https://example.com/schema.json"
+	schemaURL := jsonSchemaCompilationURL
 	if err := compiler.AddResource(schemaURL, schemaDocument); err != nil {
 		return nil, fmt.Errorf("failed to add schema resource: %w", err)
 	}
@@ -137,10 +143,10 @@ func addInternalSchemaRefs(schemaMap map[string]any, schema *Schema) (map[string
 		ids[ref] = fmt.Sprintf("ref%d", len(ids))
 		defValues[ids[ref]] = values[ref]
 	}
-	rewriteInternalSchemaRefs(schemaMap, refs, ids, defs)
+	rewriteInternalSchemaRefs(schemaMap, refs, ids, defs, false)
 	if len(defs) > 0 {
 		schemaMap["$defs"] = defs
-		rewriteInternalSchemaRefs(defs, refs, ids, defs)
+		rewriteInternalSchemaRefs(defs, refs, ids, defs, true)
 	}
 	return defValues, nil
 }
@@ -152,30 +158,52 @@ func addInternalSchemaRefs(schemaMap map[string]any, schema *Schema) (map[string
 // nodes still to visit instead of ranging over defs: defs grows while it is
 // being walked, and Go's map iteration visits the entries added during a range
 // only by chance, which would leave a transitive reference dangling.
-func rewriteInternalSchemaRefs(node any, refs map[string]any, ids map[string]string, defs map[string]any) {
-	pending := []any{node}
+func rewriteInternalSchemaRefs(node any, refs map[string]any, ids map[string]string, defs map[string]any, inCopy bool) {
+	type pendingNode struct {
+		node   any
+		inCopy bool
+	}
+	pending := []pendingNode{{node: node, inCopy: inCopy}}
 	for len(pending) > 0 {
 		current := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
-		switch current := current.(type) {
+		switch node := current.node.(type) {
 		case map[string]any:
-			if ref, ok := current["$ref"].(string); ok {
+			if ref, ok := node["$ref"].(string); ok {
 				if id, exists := ids[ref]; exists {
-					current["$ref"] = "#/$defs/" + id
+					rewritten := "#/$defs/" + id
+					if current.inCopy {
+						// A copied target with a compilation $id is its own
+						// resource, so a fragment would resolve inside the copy.
+						rewritten = jsonSchemaCompilationURL + rewritten
+					}
+					node["$ref"] = rewritten
 					if _, added := defs[id]; !added {
 						defs[id] = refs[ref]
-						pending = append(pending, refs[ref])
+						pending = append(pending, pendingNode{node: refs[ref], inCopy: true})
 					}
 				}
 			}
-			for _, value := range current {
-				pending = append(pending, value)
+			for key, value := range node {
+				if isJSONSchemaLiteralKeyword(key) {
+					continue
+				}
+				pending = append(pending, pendingNode{node: value, inCopy: current.inCopy})
 			}
 		case []any:
-			for _, value := range current {
-				pending = append(pending, value)
+			for _, value := range node {
+				pending = append(pending, pendingNode{node: value, inCopy: current.inCopy})
 			}
 		}
+	}
+}
+
+func isJSONSchemaLiteralKeyword(key string) bool {
+	switch key {
+	case "const", "enum", "default", "example", "examples":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -448,6 +476,9 @@ func (schema *Schema) compileJSONSchema2020(settings *schemaValidationSettings) 
 	usesJSONSchema2020Features := schemaUsesJSONSchema2020Features(schema)
 	validator, err := newJSONSchemaValidator(schema, settings)
 	if err != nil {
+		if isUnsupportedJSONSchemaDialectError(err) {
+			return nil, err
+		}
 		if !usesJSONSchema2020Features {
 			return nil, nil
 		}
@@ -461,7 +492,13 @@ func (schema *Schema) compileJSONSchema2020(settings *schemaValidationSettings) 
 		return nil, nil
 	}
 	if validator.hasInternalRefs && !usesJSONSchema2020Features {
-		return nil, nil
+		nonDefault, err := schemaUsesNonDefaultDialect(schema)
+		if err != nil {
+			return nil, err
+		}
+		if !nonDefault {
+			return nil, nil
+		}
 	}
 	return validator, nil
 }
