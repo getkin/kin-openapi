@@ -130,17 +130,31 @@ func addInternalSchemaRefs(schemaMap map[string]any, schema *Schema) (map[string
 	if len(refs) == 0 {
 		return nil, nil
 	}
+	existingDefs, _ := schemaMap["$defs"].(map[string]any)
 	defs := make(map[string]any, len(refs))
 	ids := make(map[string]string, len(refs))
 	defValues := make(map[string]*Schema, len(refs))
+	nextID := 0
 	for ref := range refs {
-		ids[ref] = fmt.Sprintf("ref%d", len(ids))
-		defValues[ids[ref]] = values[ref]
+		id := fmt.Sprintf("ref%d", nextID)
+		for _, clash := existingDefs[id]; clash; _, clash = existingDefs[id] {
+			nextID++
+			id = fmt.Sprintf("ref%d", nextID)
+		}
+		nextID++
+		ids[ref] = id
+		defValues[id] = values[ref]
 	}
 	rewriteInternalSchemaRefs(schemaMap, refs, ids, defs)
 	if len(defs) > 0 {
-		schemaMap["$defs"] = defs
 		rewriteInternalSchemaRefs(defs, refs, ids, defs)
+		if existingDefs == nil {
+			schemaMap["$defs"] = defs
+		} else {
+			for id, target := range defs {
+				existingDefs[id] = target
+			}
+		}
 	}
 	return defValues, nil
 }
@@ -365,10 +379,13 @@ func (v *jsonSchemaValidator) schemaAt(schemaURL string) *Schema {
 	root := v.root
 	if rest, ok := strings.CutPrefix(fragment, "/$defs/"); ok {
 		id, rest, _ := strings.Cut(rest, "/")
-		if root = v.defs[id]; root == nil {
-			return nil
+		if def, ok := v.defs[id]; ok {
+			if def == nil {
+				return nil
+			}
+			root = def
+			fragment = strings.TrimSuffix("/"+rest, "/")
 		}
-		fragment = strings.TrimSuffix("/"+rest, "/")
 	}
 	ptr, err := jsonpointer.New(fragment)
 	if err != nil {

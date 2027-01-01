@@ -350,3 +350,46 @@ func TestJSONSchema2020Validator_OASDialect(t *testing.T) {
 		})
 	}
 }
+
+func TestJSONSchema2020Validator_PreservesSchemaDefsWithComponentRef(t *testing.T) {
+	t.Parallel()
+
+	minCount := 1.0
+	tagSchema := &openapi3.Schema{
+		Type:      &openapi3.Types{"string"},
+		MinLength: 2,
+	}
+	item := &openapi3.Schema{
+		Type: &openapi3.Types{"object"},
+		Defs: openapi3.Schemas{
+			"ref0": &openapi3.SchemaRef{
+				Value: &openapi3.Schema{
+					Type: &openapi3.Types{"integer"},
+					Min:  &minCount,
+				},
+			},
+		},
+		Properties: openapi3.Schemas{
+			"count": &openapi3.SchemaRef{Ref: "#/$defs/ref0"},
+			"tag":   &openapi3.SchemaRef{Ref: "#/components/schemas/Tag", Value: tagSchema},
+		},
+		Required: []string{"count", "tag"},
+	}
+	opt := openapi3.EnableJSONSchema2020()
+
+	require.NoError(t, item.VisitJSON(map[string]any{"count": 1, "tag": "ok"}, opt))
+
+	err := item.VisitJSON(map[string]any{"count": 0, "tag": "ok"}, opt)
+	require.Error(t, err)
+	var countErr *openapi3.SchemaError
+	require.ErrorAs(t, err, &countErr)
+	require.Equal(t, []string{"count"}, countErr.JSONPointer())
+	require.Same(t, item.Defs["ref0"].Value, countErr.Schema)
+
+	err = item.VisitJSON(map[string]any{"count": 1, "tag": "x"}, opt)
+	require.Error(t, err)
+	var tagErr *openapi3.SchemaError
+	require.ErrorAs(t, err, &tagErr)
+	require.Equal(t, []string{"tag"}, tagErr.JSONPointer())
+	require.Same(t, tagSchema, tagErr.Schema)
+}
