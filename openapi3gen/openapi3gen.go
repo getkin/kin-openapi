@@ -171,10 +171,18 @@ func (g *Generator) NewSchemaRefForValue(value any, schemas openapi3.Schemas) (*
 				}
 			}
 		}
-		if strings.HasPrefix(ref.Ref, "#/components/schemas/") {
-			ref.Value = nil
-		} else {
+		if !strings.HasPrefix(ref.Ref, "#/components/schemas/") {
 			ref.Ref = ""
+		}
+	}
+	// Recursive references may precede their definitions. Resolve them only
+	// after collecting all components, keeping Ref for marshaling.
+	for _, ref := range g.schemaRefOrder {
+		if name, ok := strings.CutPrefix(ref.Ref, "#/components/schemas/"); ok {
+			ref.Value = nil
+			if component := schemas[name]; component != nil {
+				ref.Value = component.Value
+			}
 		}
 	}
 	return ref, nil
@@ -230,7 +238,7 @@ func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type
 		isNullable = !isRoot
 	}
 
-	if strings.HasSuffix(t.Name(), "Ref") {
+	if t.Kind() == reflect.Struct && strings.HasSuffix(t.Name(), "Ref") {
 		_, a := t.FieldByName("Ref")
 		v, b := t.FieldByName("Value")
 		if a && b {
@@ -373,7 +381,10 @@ func (g *Generator) generateWithoutSaving(parents []*theTypeInfo, t reflect.Type
 				ff := getStructField(t, fieldInfo)
 				if !fieldInfo.HasJSONTag && g.opts.useAllExportedFields {
 					if tag, ok := ff.Tag.Lookup("yaml"); ok && tag != "-" {
-						fieldName = tag
+						// The name can be followed by options such as omitempty.
+						if name, _, _ := strings.Cut(tag, ","); name != "" {
+							fieldName = name
+						}
 					}
 				}
 

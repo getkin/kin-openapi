@@ -358,6 +358,10 @@ func decodeValueGuarded(dec valueDecoder, param string, sm *openapi3.Serializati
 			decodeFn = func(param string, sm *openapi3.SerializationMethod, schema *openapi3.SchemaRef) (any, bool, error) {
 				return dec.DecodeObject(param, sm, schema)
 			}
+		case isNullableArray(schema.Value):
+			decodeFn = func(param string, sm *openapi3.SerializationMethod, schema *openapi3.SchemaRef) (any, bool, error) {
+				return decodeNullableArray(dec, param, sm, schema)
+			}
 		default:
 			decodeFn = dec.DecodePrimitive
 		}
@@ -380,6 +384,40 @@ func decodeValueGuarded(dec valueDecoder, param string, sm *openapi3.Serializati
 		return nil, found, errors.New("unsupported decoder")
 	}
 	return nil, found, nil
+}
+
+// isNullableArray reports whether schema is of type [array, "null"], in any
+// order, and describes the array's items itself.
+func isNullableArray(schema *openapi3.Schema) bool {
+	return len(schema.Type.Slice()) == 2 && schema.Type.Includes("array") && schema.Type.IncludesNull() &&
+		schema.Items != nil && schema.Items.Value != nil &&
+		len(schema.AllOf)+len(schema.AnyOf)+len(schema.OneOf) == 0
+}
+
+// decodeNullableArray decodes an empty value as null, and any other one as an array.
+func decodeNullableArray(dec valueDecoder, param string, sm *openapi3.SerializationMethod, schema *openapi3.SchemaRef) (any, bool, error) {
+	primitiveSM := sm
+	if sm.Style == openapi3.SerializationPipeDelimited || sm.Style == openapi3.SerializationSpaceDelimited {
+		// These styles only tell how to separate items.
+		primitiveSM = &openapi3.SerializationMethod{Style: openapi3.SerializationForm}
+	}
+	if value, found, err := dec.DecodePrimitive(param, primitiveSM, schema); err == nil {
+		return value, found, nil
+	}
+
+	res, found, err := dec.DecodeArray(param, sm, schema)
+	if _, ok := err.(*ParseError); found && err != nil && !ok {
+		// Form bodies drop a property on any other type of error.
+		err = &ParseError{Kind: KindInvalidFormat, Cause: err}
+	}
+	if len(res) == 0 {
+		if found && err == nil {
+			// One item without a value must not turn the whole array into a valid null.
+			err = &ParseError{Kind: KindInvalidFormat, Reason: "an array item has no value"}
+		}
+		return nil, found, err
+	}
+	return res, found, err
 }
 
 // pathParamDecoder decodes values of path parameters.
@@ -1147,8 +1185,11 @@ func buildResObj(params map[string]any, parentKeys []string, key string, schema 
 		mapKeys = append(mapKeys, key)
 	}
 
+	value, _ := deepGet(params, mapKeys...)
+	_, isMap := value.(map[string]any)
+
 	switch {
-	case schema.Value.Type.Is("array"):
+	case schema.Value.Type.Is("array"), isMap && isNullableArray(schema.Value):
 		if schema.Value.Items == nil || schema.Value.Items.Value == nil {
 			return nil, &ParseError{path: pathFromKeys(mapKeys), Kind: KindOther, Reason: "array items schema is required"}
 		}
@@ -1363,7 +1404,7 @@ func constraintTypes(schema *openapi3.SchemaRef) []string {
 		consider(value)
 	}
 	if schema.Value.Const != nil {
-		consider(schema.Value.Const)
+		consider(*schema.Value.Const)
 	}
 	typs := make([]string, 0, 5)
 	if _, ok := seen[openapi3.TypeBoolean]; ok {
@@ -1384,6 +1425,24 @@ func constraintTypes(schema *openapi3.SchemaRef) []string {
 	return typs
 }
 
+// parseLargeInteger returns a base 10 integer that does not fit an int64 as a
+// json.Number, which is how the JSON body decoder represents numbers. It checks
+// every digit, as strconv.ParseInt stops reading its input once out of range.
+func parseLargeInteger(raw string) (json.Number, bool) {
+	sign, digits := "", raw
+	switch {
+	case strings.HasPrefix(raw, "-"):
+		sign, digits = "-", raw[1:]
+	case strings.HasPrefix(raw, "+"):
+		digits = raw[1:]
+	}
+	if strings.ContainsFunc(digits, func(r rune) bool { return r < '0' || r > '9' }) {
+		return "", false
+	}
+	// JSON numbers have no leading zeros
+	return json.Number(sign + strings.TrimLeft(digits, "0")), true
+}
+
 func parsePrimitiveCase(raw string, schema *openapi3.SchemaRef, typ string) (any, error) {
 	switch typ {
 	case "integer":
@@ -1396,6 +1455,12 @@ func parsePrimitiveCase(raw string, schema *openapi3.SchemaRef, typ string) (any
 		}
 		v, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {
+			// Only the int64 format bounds an integer to the int64 range.
+			if schema.Value.Format != "int64" && errors.Is(err, strconv.ErrRange) {
+				if v, ok := parseLargeInteger(raw); ok {
+					return v, nil
+				}
+			}
 			return nil, &ParseError{Kind: KindInvalidFormat, Value: raw, Reason: "an invalid " + typ, Cause: err.(*strconv.NumError).Err}
 		}
 		return v, nil
@@ -1865,16 +1930,17 @@ func MultipartBodyDecoder(body io.Reader, header http.Header, schema *openapi3.S
 		}
 
 		partHeader := http.Header(part.Header)
+		var mediaType string
 		var value any
-		if _, value, err = decodeBody(part, partHeader, valueSchema, subEncFn); err != nil {
+		if mediaType, value, err = decodeBody(part, partHeader, valueSchema, subEncFn); err != nil {
 			if v, ok := err.(*ParseError); ok {
 				return nil, &ParseError{path: []any{name}, Cause: v}
 			}
 			return nil, fmt.Errorf("part %s: %w", name, err)
 		}
 
-		// Parse primitive types when no content type is explicitly provided, or the content type is set to text/plain
-		if contentType := partHeader.Get(headerCT); contentType == "" || contentType == "text/plain" {
+		// Parse primitive types when no content type is explicitly provided, or the normalized media type is text/plain
+		if mediaType == "text/plain" {
 			if value, err = parsePrimitive(value.(string), valueSchema); err != nil {
 				if v, ok := err.(*ParseError); ok {
 					return nil, &ParseError{path: []any{name}, Cause: v}

@@ -222,7 +222,7 @@ webhooks:
 
 	t.Run("const keyword validation", func(t *testing.T) {
 		schema := &openapi3.Schema{
-			Const: "production",
+			Const: new(any("production")),
 		}
 
 		err := schema.VisitJSON("production", openapi3.EnableJSONSchema2020())
@@ -416,7 +416,7 @@ func TestJSONSchema2020Validator_RealWorld(t *testing.T) {
 						Properties: openapi3.Schemas{
 							"type": &openapi3.SchemaRef{
 								Value: &openapi3.Schema{
-									Const: "email",
+									Const: new(any("email")),
 								},
 							},
 							"email": &openapi3.SchemaRef{
@@ -432,7 +432,7 @@ func TestJSONSchema2020Validator_RealWorld(t *testing.T) {
 						Properties: openapi3.Schemas{
 							"type": &openapi3.SchemaRef{
 								Value: &openapi3.Schema{
-									Const: "phone",
+									Const: new(any("phone")),
 								},
 							},
 							"phone": &openapi3.SchemaRef{

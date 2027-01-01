@@ -85,14 +85,14 @@ func (header *Header) Validate(ctx context.Context, opts ...ValidationOption) er
 		return &HeaderFieldValidationError{Field: "schema",
 			Cause: newHeaderContentSchemaExactlyOne(header.Origin)}
 	}
+	// Mutually exclusive with a schema or with content alike,
+	// similarly to Parameter validation.
+	if header.Example != nil && header.Examples != nil {
+		return newHeaderExampleExamplesExclusive(header.Origin)
+	}
 	if schema := header.Schema; schema != nil {
 		if err := schema.Validate(ctx); err != nil {
 			return &HeaderFieldValidationError{Field: "schema", Cause: err}
-		}
-
-		// similarly to Parameter validation
-		if header.Example != nil && header.Examples != nil {
-			return newHeaderExampleExamplesExclusive(header.Origin)
 		}
 		if vo := getValidationOptions(ctx); !vo.examplesValidationDisabled {
 			if example := header.Example; example != nil {

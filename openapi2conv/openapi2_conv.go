@@ -142,6 +142,11 @@ func ToV3PathItem(doc2 *openapi2.T, components *openapi3.Components, pathItem *o
 	doc3 := &openapi3.PathItem{
 		Extensions: stripNonExtensions(pathItem.Extensions),
 	}
+	// A path at the document root keeps its JSON Pointer when converted to v3.
+	// An external path item may still contain Swagger 2.0 operations and parameters.
+	if target, ok := strings.CutPrefix(pathItem.Ref, "#/paths/"); ok && target != "" && !strings.ContainsRune(target, '/') {
+		doc3.Ref = pathItem.Ref
+	}
 	for method, operation := range pathItem.Operations() {
 		// The produces of the document applies to an operation declaring
 		// none. An empty list clears it.
@@ -1706,7 +1711,8 @@ func FromV3SecurityScheme(ref *openapi3.SecuritySchemeRef) (*openapi2.SecuritySc
 	}
 	switch securityScheme.Type {
 	case "http":
-		switch securityScheme.Scheme {
+		// Scheme names are case-insensitive (RFC 7235).
+		switch strings.ToLower(securityScheme.Scheme) {
 		case "basic":
 			result.Type = "basic"
 		default:

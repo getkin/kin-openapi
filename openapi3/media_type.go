@@ -131,13 +131,14 @@ func (mediaType *MediaType) Validate(ctx context.Context, opts ...ValidationOpti
 		vo.examplesValidationAsReq, vo.examplesValidationAsRes = false, false
 		schemaCtx = context.WithValue(ctx, validationOptionsKey{}, &vo)
 	}
+	// The spec makes example and examples mutually exclusive whether or
+	// not the media type carries a schema.
+	if mediaType.Example != nil && mediaType.Examples != nil {
+		return newMediaTypeExampleExamplesExclusive(mediaType.Origin)
+	}
 	if schema := mediaType.Schema; schema != nil {
 		if err := schema.Validate(schemaCtx); err != nil {
 			return err
-		}
-
-		if mediaType.Example != nil && mediaType.Examples != nil {
-			return newMediaTypeExampleExamplesExclusive(mediaType.Origin)
 		}
 
 		if vo := getValidationOptions(ctx); !vo.examplesValidationDisabled {
