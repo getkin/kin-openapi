@@ -4,6 +4,8 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+
+	"github.com/go-openapi/jsonpointer"
 )
 
 // WalkParametersFunc is called once for each parameter visited by
@@ -51,13 +53,13 @@ type parameterWalker struct {
 func (w *parameterWalker) document(doc *T) error {
 	if c := doc.Components; c != nil {
 		for _, name := range slices.Sorted(maps.Keys(c.Parameters)) {
-			if err := w.parameter("/components/parameters/"+escapeRefString(name), c.Parameters[name]); err != nil {
+			if err := w.parameter("/components/parameters/"+jsonpointer.Escape(name), c.Parameters[name]); err != nil {
 				return err
 			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(c.Callbacks)) {
 			if cbr := c.Callbacks[name]; cbr != nil && cbr.Value != nil {
-				if err := w.callback("/components/callbacks/"+escapeRefString(name), cbr.Value); err != nil {
+				if err := w.callback("/components/callbacks/"+jsonpointer.Escape(name), cbr.Value); err != nil {
 					return err
 				}
 			}
@@ -66,13 +68,13 @@ func (w *parameterWalker) document(doc *T) error {
 	if doc.Paths != nil {
 		items := doc.Paths.Map()
 		for _, path := range slices.Sorted(maps.Keys(items)) {
-			if err := w.pathItem("/paths/"+escapeRefString(path), items[path]); err != nil {
+			if err := w.pathItem("/paths/"+jsonpointer.Escape(path), items[path]); err != nil {
 				return err
 			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(doc.Webhooks)) {
-		if err := w.pathItem("/webhooks/"+escapeRefString(name), doc.Webhooks[name]); err != nil {
+		if err := w.pathItem("/webhooks/"+jsonpointer.Escape(name), doc.Webhooks[name]); err != nil {
 			return err
 		}
 	}
@@ -98,7 +100,7 @@ func (w *parameterWalker) pathItem(ptr string, item *PathItem) error {
 		}
 		for _, name := range slices.Sorted(maps.Keys(op.Callbacks)) {
 			if cbr := op.Callbacks[name]; cbr != nil && cbr.Value != nil {
-				if err := w.callback(opPtr+"/callbacks/"+escapeRefString(name), cbr.Value); err != nil {
+				if err := w.callback(opPtr+"/callbacks/"+jsonpointer.Escape(name), cbr.Value); err != nil {
 					return err
 				}
 			}
@@ -114,7 +116,7 @@ func (w *parameterWalker) callback(ptr string, cb *Callback) error {
 	w.seenCallbacks[cb] = struct{}{}
 	items := cb.Map()
 	for _, expr := range slices.Sorted(maps.Keys(items)) {
-		if err := w.pathItem(ptr+"/"+escapeRefString(expr), items[expr]); err != nil {
+		if err := w.pathItem(ptr+"/"+jsonpointer.Escape(expr), items[expr]); err != nil {
 			return err
 		}
 	}

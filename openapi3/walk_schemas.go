@@ -5,7 +5,8 @@ import (
 	"maps"
 	"slices"
 	"strconv"
-	"strings"
+
+	"github.com/go-openapi/jsonpointer"
 )
 
 // SkipSubtree, when returned by a WalkSchemasFunc, tells WalkSchemas not to
@@ -81,47 +82,38 @@ type schemaWalker struct {
 	revisitRefs   bool
 }
 
-// escapeRefString escapes a single JSON Pointer reference token per RFC 6901:
-// '~' becomes '~0' and '/' becomes '~1'. It is the inverse of unescapeRefString.
-func escapeRefString(s string) string {
-	if !strings.ContainsAny(s, "~/") {
-		return s
-	}
-	return strings.NewReplacer("~", "~0", "/", "~1").Replace(s)
-}
-
 func (w *schemaWalker) document(doc *T) error {
 	if c := doc.Components; c != nil {
 		for _, name := range slices.Sorted(maps.Keys(c.Schemas)) {
-			if err := w.schemaRef("/components/schemas/"+escapeRefString(name), c.Schemas[name]); err != nil {
+			if err := w.schemaRef("/components/schemas/"+jsonpointer.Escape(name), c.Schemas[name]); err != nil {
 				return err
 			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(c.Parameters)) {
-			if err := w.parameter("/components/parameters/"+escapeRefString(name), c.Parameters[name]); err != nil {
+			if err := w.parameter("/components/parameters/"+jsonpointer.Escape(name), c.Parameters[name]); err != nil {
 				return err
 			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(c.Headers)) {
-			if err := w.header("/components/headers/"+escapeRefString(name), c.Headers[name]); err != nil {
+			if err := w.header("/components/headers/"+jsonpointer.Escape(name), c.Headers[name]); err != nil {
 				return err
 			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(c.RequestBodies)) {
 			if rbr := c.RequestBodies[name]; rbr != nil && rbr.Value != nil {
-				if err := w.content("/components/requestBodies/"+escapeRefString(name)+"/content", rbr.Value.Content); err != nil {
+				if err := w.content("/components/requestBodies/"+jsonpointer.Escape(name)+"/content", rbr.Value.Content); err != nil {
 					return err
 				}
 			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(c.Responses)) {
-			if err := w.response("/components/responses/"+escapeRefString(name), c.Responses[name]); err != nil {
+			if err := w.response("/components/responses/"+jsonpointer.Escape(name), c.Responses[name]); err != nil {
 				return err
 			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(c.Callbacks)) {
 			if cbr := c.Callbacks[name]; cbr != nil && cbr.Value != nil {
-				if err := w.callback("/components/callbacks/"+escapeRefString(name), cbr.Value); err != nil {
+				if err := w.callback("/components/callbacks/"+jsonpointer.Escape(name), cbr.Value); err != nil {
 					return err
 				}
 			}
@@ -130,13 +122,13 @@ func (w *schemaWalker) document(doc *T) error {
 	if doc.Paths != nil {
 		items := doc.Paths.Map()
 		for _, path := range slices.Sorted(maps.Keys(items)) {
-			if err := w.pathItem("/paths/"+escapeRefString(path), items[path]); err != nil {
+			if err := w.pathItem("/paths/"+jsonpointer.Escape(path), items[path]); err != nil {
 				return err
 			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(doc.Webhooks)) {
-		if err := w.pathItem("/webhooks/"+escapeRefString(name), doc.Webhooks[name]); err != nil {
+		if err := w.pathItem("/webhooks/"+jsonpointer.Escape(name), doc.Webhooks[name]); err != nil {
 			return err
 		}
 	}
@@ -177,14 +169,14 @@ func (w *schemaWalker) operation(ptr string, op *Operation) error {
 	if op.Responses != nil {
 		responses := op.Responses.Map()
 		for _, code := range slices.Sorted(maps.Keys(responses)) {
-			if err := w.response(ptr+"/responses/"+escapeRefString(code), responses[code]); err != nil {
+			if err := w.response(ptr+"/responses/"+jsonpointer.Escape(code), responses[code]); err != nil {
 				return err
 			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(op.Callbacks)) {
 		if cbr := op.Callbacks[name]; cbr != nil && cbr.Value != nil {
-			if err := w.callback(ptr+"/callbacks/"+escapeRefString(name), cbr.Value); err != nil {
+			if err := w.callback(ptr+"/callbacks/"+jsonpointer.Escape(name), cbr.Value); err != nil {
 				return err
 			}
 		}
@@ -199,7 +191,7 @@ func (w *schemaWalker) callback(ptr string, cb *Callback) error {
 	w.seenCallbacks[cb] = struct{}{}
 	items := cb.Map()
 	for _, expr := range slices.Sorted(maps.Keys(items)) {
-		if err := w.pathItem(ptr+"/"+escapeRefString(expr), items[expr]); err != nil {
+		if err := w.pathItem(ptr+"/"+jsonpointer.Escape(expr), items[expr]); err != nil {
 			return err
 		}
 	}
@@ -231,7 +223,7 @@ func (w *schemaWalker) response(ptr string, rr *ResponseRef) error {
 		return nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(rr.Value.Headers)) {
-		if err := w.header(ptr+"/headers/"+escapeRefString(name), rr.Value.Headers[name]); err != nil {
+		if err := w.header(ptr+"/headers/"+jsonpointer.Escape(name), rr.Value.Headers[name]); err != nil {
 			return err
 		}
 	}
@@ -244,10 +236,10 @@ func (w *schemaWalker) content(ptr string, content Content) error {
 		if media == nil {
 			continue
 		}
-		if err := w.schemaRef(ptr+"/"+escapeRefString(mediaType)+"/schema", media.Schema); err != nil {
+		if err := w.schemaRef(ptr+"/"+jsonpointer.Escape(mediaType)+"/schema", media.Schema); err != nil {
 			return err
 		}
-		if err := w.schemaRef(ptr+"/"+escapeRefString(mediaType)+"/itemSchema", media.ItemSchema); err != nil {
+		if err := w.schemaRef(ptr+"/"+jsonpointer.Escape(mediaType)+"/itemSchema", media.ItemSchema); err != nil {
 			return err
 		}
 	}
@@ -287,7 +279,7 @@ func (w *schemaWalker) schemaRef(ptr string, sr *SchemaRef) error {
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(s.Properties)) {
-		if err := w.schemaRef(ptr+"/properties/"+escapeRefString(name), s.Properties[name]); err != nil {
+		if err := w.schemaRef(ptr+"/properties/"+jsonpointer.Escape(name), s.Properties[name]); err != nil {
 			return err
 		}
 	}
@@ -318,12 +310,12 @@ func (w *schemaWalker) schemaRef(ptr string, sr *SchemaRef) error {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.PatternProperties)) {
-		if err := w.schemaRef(ptr+"/patternProperties/"+escapeRefString(name), s.PatternProperties[name]); err != nil {
+		if err := w.schemaRef(ptr+"/patternProperties/"+jsonpointer.Escape(name), s.PatternProperties[name]); err != nil {
 			return err
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.DependentSchemas)) {
-		if err := w.schemaRef(ptr+"/dependentSchemas/"+escapeRefString(name), s.DependentSchemas[name]); err != nil {
+		if err := w.schemaRef(ptr+"/dependentSchemas/"+jsonpointer.Escape(name), s.DependentSchemas[name]); err != nil {
 			return err
 		}
 	}
@@ -353,7 +345,7 @@ func (w *schemaWalker) schemaRef(ptr string, sr *SchemaRef) error {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Defs)) {
-		if err := w.schemaRef(ptr+"/$defs/"+escapeRefString(name), s.Defs[name]); err != nil {
+		if err := w.schemaRef(ptr+"/$defs/"+jsonpointer.Escape(name), s.Defs[name]); err != nil {
 			return err
 		}
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+
+	"github.com/go-openapi/jsonpointer"
 )
 
 // validateSecurityRequirements resolves implicit names against the entry
@@ -32,7 +34,7 @@ func (doc *T) validateSecurityRequirements(ctx context.Context) error {
 			wrap := func(err error) error {
 				return section("paths")(&PathValidationError{Path: name, Cause: err})
 			}
-			if err := me.emitWrapped(wrap, v.pathItem("/paths/"+escapeRefString(name), doc.Paths.Value(name))); err != nil {
+			if err := me.emitWrapped(wrap, v.pathItem("/paths/"+jsonpointer.Escape(name), doc.Paths.Value(name))); err != nil {
 				return err
 			}
 		}
@@ -41,7 +43,7 @@ func (doc *T) validateSecurityRequirements(ctx context.Context) error {
 		wrap := func(err error) error {
 			return section("webhooks")(&WebhookValidationError{Name: name, Cause: err})
 		}
-		if err := me.emitWrapped(wrap, v.pathItem("/webhooks/"+escapeRefString(name), doc.Webhooks[name])); err != nil {
+		if err := me.emitWrapped(wrap, v.pathItem("/webhooks/"+jsonpointer.Escape(name), doc.Webhooks[name])); err != nil {
 			return err
 		}
 	}
@@ -50,7 +52,7 @@ func (doc *T) validateSecurityRequirements(ctx context.Context) error {
 			wrap := func(err error) error {
 				return section("components")(&ComponentValidationError{Section: "callback", Name: name, Cause: err})
 			}
-			if err := me.emitWrapped(wrap, v.callback("/components/callbacks/"+escapeRefString(name), doc.Components.Callbacks[name])); err != nil {
+			if err := me.emitWrapped(wrap, v.callback("/components/callbacks/"+jsonpointer.Escape(name), doc.Components.Callbacks[name])); err != nil {
 				return err
 			}
 		}
@@ -73,7 +75,7 @@ func (v *securityRequirementsValidator) requirements(ptr string, requirements Se
 			if _, declared := v.schemes[name]; declared {
 				continue
 			}
-			pointer := ptr + "/" + strconv.Itoa(i) + "/" + escapeRefString(name)
+			pointer := ptr + "/" + strconv.Itoa(i) + "/" + jsonpointer.Escape(name)
 			err := &SecurityRequirementSchemeUndefinedError{
 				ValidationError: ValidationError{Message: fmt.Sprintf("security requirement %s refers to undefined security scheme %q", pointer, name)},
 				Scheme:          name, JSONPointer: pointer, Origin: origin,
@@ -113,7 +115,7 @@ func (v *securityRequirementsValidator) operation(ptr string, operation *Operati
 		}
 	}
 	for _, name := range componentNames(operation.Callbacks) {
-		if err := me.emit(v.callback(ptr+"/callbacks/"+escapeRefString(name), operation.Callbacks[name])); err != nil {
+		if err := me.emit(v.callback(ptr+"/callbacks/"+jsonpointer.Escape(name), operation.Callbacks[name])); err != nil {
 			return err
 		}
 	}
@@ -127,7 +129,7 @@ func (v *securityRequirementsValidator) callback(ptr string, ref *CallbackRef) e
 	v.callbacks[ref.Value] = true
 	me := newErrCollector(v.ctx)
 	for _, expression := range componentNames(ref.Value.Map()) {
-		if err := me.emit(v.pathItem(ptr+"/"+escapeRefString(expression), ref.Value.Value(expression))); err != nil {
+		if err := me.emit(v.pathItem(ptr+"/"+jsonpointer.Escape(expression), ref.Value.Value(expression))); err != nil {
 			return err
 		}
 	}
