@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/go-openapi/jsonpointer"
 )
 
 // PathItem is specified by OpenAPI/Swagger standard version 3.
@@ -221,7 +223,7 @@ func (pathItem *PathItem) operationEntries() []operationEntry {
 		entries = append(entries, operationEntry{
 			method:        method,
 			operation:     operation,
-			pointerSuffix: "/additionalOperations/" + escapeRefString(method),
+			pointerSuffix: "/additionalOperations/" + jsonpointer.Escape(method),
 		})
 	}
 	return entries

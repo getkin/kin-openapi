@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-openapi/jsonpointer"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -513,7 +514,7 @@ func (loader *Loader) resolveComponent(doc *T, ref string, path *url.URL, resolv
 	drill := func(cursor any) (any, error) {
 		var err error // not the named result, which a failed drill must not clear
 		for pathPart := range strings.SplitSeq(fragment[1:], "/") {
-			pathPart = unescapeRefString(pathPart)
+			pathPart = jsonpointer.Unescape(pathPart)
 			attempted := false
 
 			switch c := cursor.(type) {
@@ -666,7 +667,7 @@ func (loader *Loader) attachOriginToResolved(resolved any, componentDoc *T, frag
 		if part == "" {
 			continue
 		}
-		if keyNode, node = mappingEntry(node, unescapeRefString(part)); node == nil {
+		if keyNode, node = mappingEntry(node, jsonpointer.Unescape(part)); node == nil {
 			return
 		}
 	}
@@ -1895,10 +1896,6 @@ func (loader *Loader) isOpenAPI31OrLater(doc *T) bool {
 		doc = loader.rootDoc
 	}
 	return doc.IsOpenAPI31OrLater()
-}
-
-func unescapeRefString(ref string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(ref, "~1", "/"), "~0", "~")
 }
 
 // applySiblingSchemaFields overlays the fields listed in presentFields from sibling onto dst.
