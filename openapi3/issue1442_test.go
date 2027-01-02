@@ -53,8 +53,9 @@ func loadIssue1442Schema(t *testing.T, spec, name string) *Schema {
 func requireValidationError(t *testing.T, err error) {
 	t.Helper()
 	require.Error(t, err)
-	require.NotContains(t, err.Error(), "failed to compile")
-	require.NotContains(t, err.Error(), "json-pointer")
+	msg := err.Error()
+	require.NotContains(t, msg, "failed to compile")
+	require.NotContains(t, msg, "json-pointer")
 }
 
 func TestIssue1442NestedIDComponentRefVisitJSON(t *testing.T) {
