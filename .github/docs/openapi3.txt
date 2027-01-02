@@ -680,8 +680,8 @@ func (content Content) Get(mime string) *MediaType
      3. its type wildcard (e.g. "application/*")
      4. the full wildcard "*/*"
 
-    An empty mime matches only "*/*". A mime without a subtype matches nothing.
-    Content.Validate rejects keys that would make a match ambiguous.
+    An empty mime matches only "*/*". Otherwise, wildcards require both type and
+    subtype. Content.Validate rejects keys that would make a match ambiguous.
 
 func (content Content) Validate(ctx context.Context, opts ...ValidationOption) error
     Validate returns an error if Content does not comply with the OpenAPI spec.
