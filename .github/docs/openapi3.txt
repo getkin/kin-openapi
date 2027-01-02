@@ -1300,6 +1300,19 @@ func (e *HeaderAllowReservedForbidden) As(target any) bool
 
 func (e *HeaderAllowReservedForbidden) Code() string
 
+type HeaderContainer int
+    HeaderContainer is the part of a document that holds a header.
+
+const (
+	// HeaderInComponents is a header under components.headers.
+	HeaderInComponents HeaderContainer = iota
+	// HeaderInResponses is a header of a response, declared under an
+	// operation or under components.responses.
+	HeaderInResponses
+	// HeaderInEncodings is a header of an encoding of a media type, in a
+	// request body or in a response.
+	HeaderInEncodings
+)
 type HeaderContentSchemaExactlyOne struct{ ValidationError }
 
 func (e *HeaderContentSchemaExactlyOne) As(target any) bool
@@ -1400,6 +1413,18 @@ func (x *HeaderRef) UnmarshalYAML(node *yaml.Node) error
 func (x *HeaderRef) Validate(ctx context.Context, opts ...ValidationOption) error
     Validate returns an error if HeaderRef does not comply with the OpenAPI
     spec.
+
+type HeaderVisit struct {
+	// Container says which part of the document holds the header, so that a
+	// callback can skip the parts it has no use for.
+	Container HeaderContainer
+	// Name is the name of the header.
+	Name string
+	// Header is non-nil and Header.Value is non-nil. The callback may modify
+	// Header.Value in place.
+	Header *HeaderRef
+}
+    HeaderVisit is one header visited by WalkHeaders.
 
 type Headers map[string]*HeaderRef // Headers represents components' named headers
 
@@ -2163,6 +2188,18 @@ func (operation *Operation) Validate(ctx context.Context, opts ...ValidationOpti
     Validate returns an error if Operation does not comply with the OpenAPI
     spec.
 
+type OperationContainer int
+    OperationContainer is the part of a document that holds an operation.
+
+const (
+	// OperationInPaths is an operation of a path item under paths.
+	OperationInPaths OperationContainer = iota
+	// OperationInWebhooks is an operation of a webhook.
+	OperationInWebhooks
+	// OperationInCallbacks is an operation of a callback, declared under an
+	// operation or under components.callbacks.
+	OperationInCallbacks
+)
 type OperationResponsesRequired struct{ ValidationError }
 
 func (e *OperationResponsesRequired) As(target any) bool
@@ -2183,6 +2220,24 @@ type OperationValidationError struct {
 func (e *OperationValidationError) Error() string
 
 func (e *OperationValidationError) Unwrap() error
+
+type OperationVisit struct {
+	// Container says which part of the document holds the operation, so that
+	// a callback can skip the parts it has no use for.
+	Container OperationContainer
+	// Key is the key of the path item: the path template under paths, the
+	// name of the webhook, or the runtime expression of the callback.
+	Key string
+	// Method is the HTTP method, in upper case for the fixed fields and as
+	// written for an additional operation.
+	Method string
+	// PathItem holds the operation, and the parameters, servers, summary and
+	// description that the operation shares with its siblings.
+	PathItem *PathItem
+	// Operation is non-nil. The callback may modify it in place.
+	Operation *Operation
+}
+    OperationVisit is one operation visited by WalkOperations.
 
 type Origin struct {
 	Key       *Location             `json:"key,omitempty,case:strict" yaml:"key,omitempty"`
@@ -2609,6 +2664,18 @@ type PropertyNamesFieldFor31Plus struct{ ValidationError }
 func (e *PropertyNamesFieldFor31Plus) As(target any) bool
 
 func (e *PropertyNamesFieldFor31Plus) Code() string
+
+type PropertyVisit struct {
+	// Name is the name of the property.
+	Name string
+	// Parent is the schema that declares the property, so that a callback
+	// can tell, for example, whether the property is required.
+	Parent *Schema
+	// Property is non-nil and Property.Value is non-nil. The callback may
+	// modify Property.Value in place.
+	Property *SchemaRef
+}
+    PropertyVisit is one property visited by WalkProperties.
 
 type QueryFieldFor32Plus struct{ ValidationError }
 
@@ -4102,6 +4169,31 @@ func (doc *T) ValidateSchemaJSON(schema *Schema, value any, opts ...SchemaValida
     format validators. This is a convenience method that automatically applies
     the document's format validators.
 
+func (doc *T) WalkHeaders(fn WalkHeadersFunc) error
+    WalkHeaders visits every header of the document exactly once, invoking
+    fn for each. Maps are visited in sorted key order, so the traversal is
+    deterministic.
+
+    It covers components.headers, the headers of responses and of the encodings
+    of request bodies and responses, under components and under every operation
+    that WalkOperations visits. Components are visited first, so a header that
+    several places reference is reported at its definition.
+
+func (doc *T) WalkOperations(fn WalkOperationsFunc) error
+    WalkOperations visits every operation of the document, invoking fn for each.
+    Maps are visited in sorted key order, so the traversal is deterministic.
+
+    It covers components.callbacks, paths with the callbacks of their
+    operations, and webhooks with theirs. A callback is visited once, at its
+    first position, and components are visited first, so a callback that several
+    operations reference is reported at its definition. A path item that two
+    paths reference is visited under each path, since it declares an operation
+    for each.
+
+    It is the operation counterpart of WalkSchemas and WalkParameters:
+    useful for validation, linting, transformation, and documentation, without
+    re-deriving the traversal.
+
 func (doc *T) WalkParameters(fn WalkParametersFunc) error
     WalkParameters visits every parameter reachable from the document exactly
     once, invoking fn for each. It follows resolved $ref targets (param.Value),
@@ -4113,6 +4205,17 @@ func (doc *T) WalkParameters(fn WalkParametersFunc) error
     and webhooks. It is the parameter counterpart of WalkSchemas: useful for
     validation, linting, parameter transformation, and documentation, without
     re-deriving the (easy to get wrong) traversal.
+
+func (doc *T) WalkProperties(fn WalkPropertiesFunc) error
+    WalkProperties visits every property of every schema that WalkSchemas
+    visits, invoking fn for each. A schema is visited once, so each of
+    its properties is visited once, at the first position of the schema,
+    and components are visited first. Properties are visited in sorted order of
+    their names.
+
+    A property whose schema is a $ref is visited at the property, with
+    Property.Ref set: two properties that reference the same schema are two
+    visits.
 
 func (doc *T) WalkSchemas(fn WalkSchemasFunc) error
     WalkSchemas visits every schema reachable from the document exactly once,
@@ -4520,6 +4623,25 @@ type ValidationOptions struct {
 }
     ValidationOptions provides configuration for validating OpenAPI documents.
 
+type WalkHeadersFunc func(jsonPointer string, visit HeaderVisit) error
+    WalkHeadersFunc is called once for each header visited by WalkHeaders.
+
+    jsonPointer is the RFC 6901 JSON Pointer of the header
+    within the document, e.g. "/components/headers/RateLimit" or
+    "/paths/~1pets/get/responses/200/headers/X-Rate-Limit".
+
+    Returning a non-nil error aborts the walk and is returned by WalkHeaders.
+
+type WalkOperationsFunc func(jsonPointer string, visit OperationVisit) error
+    WalkOperationsFunc is called once for each operation visited by
+    WalkOperations.
+
+    jsonPointer is the RFC 6901 JSON Pointer of the operation within
+    the document, e.g. "/paths/~1pets/get", "/webhooks/newPet/post" or
+    "/paths/~1pets/post/callbacks/onEvent/{$request.body#~1url}/post".
+
+    Returning a non-nil error aborts the walk and is returned by WalkOperations.
+
 type WalkParametersFunc func(jsonPointer string, param *ParameterRef) error
     WalkParametersFunc is called once for each parameter visited by
     WalkParameters.
@@ -4533,6 +4655,15 @@ type WalkParametersFunc func(jsonPointer string, param *ParameterRef) error
     so WalkParameters serves transformers and not only read-only inspection.
 
     Returning a non-nil error aborts the walk and is returned by WalkParameters.
+
+type WalkPropertiesFunc func(jsonPointer string, visit PropertyVisit) error
+    WalkPropertiesFunc is called once for each property visited by
+    WalkProperties.
+
+    jsonPointer is the RFC 6901 JSON Pointer of the property within the
+    document, e.g. "/components/schemas/Pet/properties/tag".
+
+    Returning a non-nil error aborts the walk and is returned by WalkProperties.
 
 type WalkSchemasFunc func(jsonPointer string, schema *SchemaRef) error
     WalkSchemasFunc is called once for each schema visited by WalkSchemas.

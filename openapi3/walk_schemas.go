@@ -51,7 +51,7 @@ func (doc *T) WalkSchemas(fn WalkSchemasFunc) error {
 	if doc == nil {
 		return nil
 	}
-	w := schemaWalker{fn: fn, seen: make(map[*Schema]struct{}), seenCallbacks: make(map[*Callback]struct{})}
+	w := schemaWalker{fn: fn, seen: make(map[*Schema]struct{})}
 	return w.document(doc)
 }
 
@@ -73,12 +73,9 @@ func (sr *SchemaRef) walkSubtreeRefs(fn WalkSchemasFunc) error {
 }
 
 type schemaWalker struct {
-	fn   WalkSchemasFunc
-	seen map[*Schema]struct{}
-	// A callback's operations can list the same callback, so a callback can
-	// reach itself.
-	seenCallbacks map[*Callback]struct{}
-	revisitRefs   bool
+	fn          WalkSchemasFunc
+	seen        map[*Schema]struct{}
+	revisitRefs bool
 }
 
 // escapeRefString escapes a single JSON Pointer reference token per RFC 6901:
@@ -119,41 +116,21 @@ func (w *schemaWalker) document(doc *T) error {
 				return err
 			}
 		}
-		for _, name := range slices.Sorted(maps.Keys(c.Callbacks)) {
-			if cbr := c.Callbacks[name]; cbr != nil && cbr.Value != nil {
-				if err := w.callback("/components/callbacks/"+escapeRefString(name), cbr.Value); err != nil {
-					return err
-				}
-			}
-		}
 	}
-	if doc.Paths != nil {
-		items := doc.Paths.Map()
-		for _, path := range slices.Sorted(maps.Keys(items)) {
-			if err := w.pathItem("/paths/"+escapeRefString(path), items[path]); err != nil {
-				return err
-			}
-		}
+	items := pathItemWalker{
+		pathItem: func(ptr string, item *PathItem) error {
+			return w.parameters(ptr, item.Parameters)
+		},
+		operation: func(ptr string, visit OperationVisit) error {
+			return w.operation(ptr, visit.Operation)
+		},
 	}
-	for _, name := range slices.Sorted(maps.Keys(doc.Webhooks)) {
-		if err := w.pathItem("/webhooks/"+escapeRefString(name), doc.Webhooks[name]); err != nil {
-			return err
-		}
-	}
-	return nil
+	return items.document(doc)
 }
 
-func (w *schemaWalker) pathItem(ptr string, item *PathItem) error {
-	if item == nil {
-		return nil
-	}
-	for i, pr := range item.Parameters {
+func (w *schemaWalker) parameters(ptr string, parameters Parameters) error {
+	for i, pr := range parameters {
 		if err := w.parameter(ptr+"/parameters/"+strconv.Itoa(i), pr); err != nil {
-			return err
-		}
-	}
-	for _, entry := range item.operationEntries() {
-		if err := w.operation(ptr+entry.pointerSuffix, entry.operation); err != nil {
 			return err
 		}
 	}
@@ -161,13 +138,8 @@ func (w *schemaWalker) pathItem(ptr string, item *PathItem) error {
 }
 
 func (w *schemaWalker) operation(ptr string, op *Operation) error {
-	if op == nil {
-		return nil
-	}
-	for i, pr := range op.Parameters {
-		if err := w.parameter(ptr+"/parameters/"+strconv.Itoa(i), pr); err != nil {
-			return err
-		}
+	if err := w.parameters(ptr, op.Parameters); err != nil {
+		return err
 	}
 	if op.RequestBody != nil && op.RequestBody.Value != nil {
 		if err := w.content(ptr+"/requestBody/content", op.RequestBody.Value.Content); err != nil {
@@ -180,27 +152,6 @@ func (w *schemaWalker) operation(ptr string, op *Operation) error {
 			if err := w.response(ptr+"/responses/"+escapeRefString(code), responses[code]); err != nil {
 				return err
 			}
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(op.Callbacks)) {
-		if cbr := op.Callbacks[name]; cbr != nil && cbr.Value != nil {
-			if err := w.callback(ptr+"/callbacks/"+escapeRefString(name), cbr.Value); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func (w *schemaWalker) callback(ptr string, cb *Callback) error {
-	if _, ok := w.seenCallbacks[cb]; ok {
-		return nil
-	}
-	w.seenCallbacks[cb] = struct{}{}
-	items := cb.Map()
-	for _, expr := range slices.Sorted(maps.Keys(items)) {
-		if err := w.pathItem(ptr+"/"+escapeRefString(expr), items[expr]); err != nil {
-			return err
 		}
 	}
 	return nil

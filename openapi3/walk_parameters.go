@@ -36,85 +36,33 @@ func (doc *T) WalkParameters(fn WalkParametersFunc) error {
 	if doc == nil {
 		return nil
 	}
-	w := parameterWalker{fn: fn, seen: make(map[*Parameter]struct{}), seenCallbacks: make(map[*Callback]struct{})}
-	return w.document(doc)
-}
-
-type parameterWalker struct {
-	fn   WalkParametersFunc
-	seen map[*Parameter]struct{}
-	// A callback's operations can list the same callback, so a callback can
-	// reach itself.
-	seenCallbacks map[*Callback]struct{}
-}
-
-func (w *parameterWalker) document(doc *T) error {
+	w := parameterWalker{fn: fn, seen: make(map[*Parameter]struct{})}
 	if c := doc.Components; c != nil {
 		for _, name := range slices.Sorted(maps.Keys(c.Parameters)) {
 			if err := w.parameter("/components/parameters/"+escapeRefString(name), c.Parameters[name]); err != nil {
 				return err
 			}
 		}
-		for _, name := range slices.Sorted(maps.Keys(c.Callbacks)) {
-			if cbr := c.Callbacks[name]; cbr != nil && cbr.Value != nil {
-				if err := w.callback("/components/callbacks/"+escapeRefString(name), cbr.Value); err != nil {
-					return err
-				}
-			}
-		}
 	}
-	if doc.Paths != nil {
-		items := doc.Paths.Map()
-		for _, path := range slices.Sorted(maps.Keys(items)) {
-			if err := w.pathItem("/paths/"+escapeRefString(path), items[path]); err != nil {
-				return err
-			}
-		}
+	items := pathItemWalker{
+		pathItem: func(ptr string, item *PathItem) error {
+			return w.parameters(ptr, item.Parameters)
+		},
+		operation: func(ptr string, visit OperationVisit) error {
+			return w.parameters(ptr, visit.Operation.Parameters)
+		},
 	}
-	for _, name := range slices.Sorted(maps.Keys(doc.Webhooks)) {
-		if err := w.pathItem("/webhooks/"+escapeRefString(name), doc.Webhooks[name]); err != nil {
-			return err
-		}
-	}
-	return nil
+	return items.document(doc)
 }
 
-func (w *parameterWalker) pathItem(ptr string, item *PathItem) error {
-	if item == nil {
-		return nil
-	}
-	for i, pr := range item.Parameters {
+type parameterWalker struct {
+	fn   WalkParametersFunc
+	seen map[*Parameter]struct{}
+}
+
+func (w *parameterWalker) parameters(ptr string, parameters Parameters) error {
+	for i, pr := range parameters {
 		if err := w.parameter(ptr+"/parameters/"+strconv.Itoa(i), pr); err != nil {
-			return err
-		}
-	}
-	for _, entry := range item.operationEntries() {
-		op := entry.operation
-		opPtr := ptr + entry.pointerSuffix
-		for i, pr := range op.Parameters {
-			if err := w.parameter(opPtr+"/parameters/"+strconv.Itoa(i), pr); err != nil {
-				return err
-			}
-		}
-		for _, name := range slices.Sorted(maps.Keys(op.Callbacks)) {
-			if cbr := op.Callbacks[name]; cbr != nil && cbr.Value != nil {
-				if err := w.callback(opPtr+"/callbacks/"+escapeRefString(name), cbr.Value); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return nil
-}
-
-func (w *parameterWalker) callback(ptr string, cb *Callback) error {
-	if _, ok := w.seenCallbacks[cb]; ok {
-		return nil
-	}
-	w.seenCallbacks[cb] = struct{}{}
-	items := cb.Map()
-	for _, expr := range slices.Sorted(maps.Keys(items)) {
-		if err := w.pathItem(ptr+"/"+escapeRefString(expr), items[expr]); err != nil {
 			return err
 		}
 	}
