@@ -52,7 +52,7 @@ func newJSONSchemaValidator(schema *Schema, settings *schemaValidationSettings) 
 	registerFormatValidators(compiler, schemaMap, settings)
 
 	// Add the schema
-	schemaURL := "https://example.com/schema.json"
+	schemaURL := jsonSchemaCompilationURL
 	if err := compiler.AddResource(schemaURL, schemaDocument); err != nil {
 		return nil, fmt.Errorf("failed to add schema resource: %w", err)
 	}
@@ -133,13 +133,29 @@ func addInternalSchemaRefs(schemaMap map[string]any, schema *Schema) (map[string
 	defs := make(map[string]any, len(refs))
 	ids := make(map[string]string, len(refs))
 	defValues := make(map[string]*Schema, len(refs))
+	existingDefs, _ := schemaMap["$defs"].(map[string]any)
+	nextID := 0
 	for ref := range refs {
-		ids[ref] = fmt.Sprintf("ref%d", len(ids))
-		defValues[ids[ref]] = values[ref]
+		var id string
+		for {
+			id = fmt.Sprintf("ref%d", nextID)
+			nextID++
+			if _, taken := existingDefs[id]; !taken {
+				break
+			}
+		}
+		ids[ref] = id
+		defValues[id] = values[ref]
 	}
 	rewriteInternalSchemaRefs(schemaMap, refs, ids, defs)
 	if len(defs) > 0 {
-		schemaMap["$defs"] = defs
+		if existingDefs == nil {
+			existingDefs = make(map[string]any, len(defs))
+		}
+		for id, def := range defs {
+			existingDefs[id] = def
+		}
+		schemaMap["$defs"] = existingDefs
 		rewriteInternalSchemaRefs(defs, refs, ids, defs)
 	}
 	return defValues, nil
@@ -161,7 +177,9 @@ func rewriteInternalSchemaRefs(node any, refs map[string]any, ids map[string]str
 		case map[string]any:
 			if ref, ok := current["$ref"].(string); ok {
 				if id, exists := ids[ref]; exists {
-					current["$ref"] = "#/$defs/" + id
+					// A nested $id makes the node its own resource, so a fragment
+					// such as #/$defs/ref0 would resolve inside that resource.
+					current["$ref"] = jsonSchemaCompilationURL + "#/$defs/" + id
 					if _, added := defs[id]; !added {
 						defs[id] = refs[ref]
 						pending = append(pending, refs[ref])
@@ -365,7 +383,15 @@ func (v *jsonSchemaValidator) schemaAt(schemaURL string) *Schema {
 	root := v.root
 	if rest, ok := strings.CutPrefix(fragment, "/$defs/"); ok {
 		id, rest, _ := strings.Cut(rest, "/")
-		if root = v.defs[id]; root == nil {
+		id = jsonpointer.Unescape(id)
+		if copied := v.defs[id]; copied != nil {
+			root = copied
+		} else if v.root != nil && v.root.Defs[id] != nil {
+			root = v.root.Defs[id].Value
+		} else {
+			return nil
+		}
+		if root == nil {
 			return nil
 		}
 		fragment = strings.TrimSuffix("/"+rest, "/")
@@ -513,6 +539,11 @@ func (oasDialectLoader) Load(url string) (any, error) {
 }
 
 const jsonSchema2020URL = "https://json-schema.org/draft/2020-12/schema"
+
+// jsonSchemaCompilationURL is the retrieval URI of the schema compiled by
+// newJSONSchemaValidator. Copied component $refs use this absolute base so a
+// nested $id cannot redirect the fragment to another resource.
+const jsonSchemaCompilationURL = "https://example.com/schema.json"
 
 // isOASDialect tells whether url identifies the Schema Object dialect of an
 // OpenAPI version, such as https://spec.openapis.org/oas/3.1/dialect/base.
